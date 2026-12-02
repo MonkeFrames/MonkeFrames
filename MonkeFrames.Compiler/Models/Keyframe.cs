@@ -134,7 +134,7 @@ public struct Keyframe
     /// <returns>A 32-bit signed integer that is the hash code of this instance.</returns>
     public override readonly int GetHashCode()
     {
-        return base.GetHashCode();
+        return GUID != null ? GUID.GetHashCode() : 0;
     }
 
     /// <summary>

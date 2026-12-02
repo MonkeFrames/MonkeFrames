@@ -56,15 +56,18 @@ public class KeyframeManager : MonoBehaviour
 
         LineRenderer line = mainOrb.AddComponent<LineRenderer>();
 
-        line.startColor = Settings.current.AccentColor;
-        line.endColor = Settings.current.AccentColor;
+        Color accent = Settings.current?.AccentColor ?? Color.blue;
+        line.startColor = accent;
+        line.endColor = accent;
         line.startWidth = 0.05f;
         line.endWidth = 0.15f;
 
         line.SetPosition(0, mainOrb.transform.position);
         line.SetPosition(1, mainOrb.transform.position + (mainOrb.transform.forward * 0.25f));
 
-        line.material.shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+        Shader sh = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Sprites/Default");
+        if (sh != null && line.material != null)
+            line.material.shader = sh;
 
         return mainOrb;
     }
@@ -100,7 +103,7 @@ public class KeyframeManager : MonoBehaviour
         // Drop the history as soon as the project or the viewed replay changes.
         CheckHistoryContext();
 
-        if (!CanEdit || Keyboard.current == null)
+        if (!CanEdit || Keyboard.current == null || Project.Keyframes == null)
             return;
 
         // Ctrl+V / Ctrl+X... are Edit menu shortcuts, not "add" / "replace keyframe".
@@ -125,19 +128,25 @@ public class KeyframeManager : MonoBehaviour
             else CreateKeyframe();
         }
 
-        if (Keyboard.current.fKey.wasPressedThisFrame && UIManager.Instance.Selection != -1)
+        int sel = UIManager.Instance != null ? UIManager.Instance.Selection : -1;
+        bool validSel = sel >= 0 && sel < Project.Keyframes.Count;
+
+        if (Keyboard.current.fKey.wasPressedThisFrame && validSel)
         {
-            if (inStudio) studio.GoTo(UIManager.Instance.Selection);
-            else GoToKeyframe(UIManager.Instance.Selection);
+            if (inStudio) studio.GoTo(sel);
+            else GoToKeyframe(sel);
         }
 
         if (Keyboard.current.tKey.wasPressedThisFrame)
             CreateKeyframe(lookAtPlayer: true);
 
-        if (Keyboard.current.xKey.wasPressedThisFrame && UIManager.Instance.Selection != -1)
-            CreateKeyframe(replaceKeyframeIdx: UIManager.Instance.Selection);
+        if (Keyboard.current.xKey.wasPressedThisFrame && validSel)
+        {
+            if (inStudio) studio.UpdateSelected();
+            else CreateKeyframe(replaceKeyframeIdx: sel);
+        }
 
-        if (Keyboard.current.deleteKey.wasPressedThisFrame && UIManager.Instance.Selection != -1)
+        if (Keyboard.current.deleteKey.wasPressedThisFrame && validSel)
             DeleteSelection();
     }
 
@@ -566,7 +575,12 @@ public class KeyframeManager : MonoBehaviour
             k.MotionBlur = old.MotionBlur;
             k.MotionBlurStrength = old.MotionBlurStrength;
 
-            try { Objects[old].Destroy(); Objects.Remove(old); } catch { }
+            if (Objects.TryGetValue(old, out GameObject oldOrb))
+            {
+                if (oldOrb != null)
+                    UnityEngine.Object.Destroy(oldOrb);
+                Objects.Remove(old);
+            }
             Project.Keyframes.RemoveAt(replaceKeyframeIdx);
             Project.Keyframes.Insert(replaceKeyframeIdx, k);
         } else
@@ -593,15 +607,20 @@ public class KeyframeManager : MonoBehaviour
         RecordUndo();
         Keyframe keyframe = Project.Keyframes[index];
         if (Objects.TryGetValue(keyframe, out GameObject orb))
-            orb.Destroy();
-        Objects.Remove(keyframe);
+        {
+            if (orb != null)
+                UnityEngine.Object.Destroy(orb);
+            Objects.Remove(keyframe);
+        }
         Project.Keyframes.RemoveAt(index);
         UIManager.Instance.Selection = Mathf.Min(index, Project.Keyframes.Count - 1);
     }
 
     public void DeleteOrbs()
     {
-        Objects.Values.ForEach(g => g.Destroy());
+        foreach (GameObject g in Objects.Values)
+            if (g != null)
+                UnityEngine.Object.Destroy(g);
         Objects.Clear();
     }
 

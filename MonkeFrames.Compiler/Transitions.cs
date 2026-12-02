@@ -117,7 +117,10 @@ internal static class Transitions
 
     public static Quaternion ToQuaternion(Vector4 v)
     {
-        v = v.normalized;
+        float sqr = v.sqrMagnitude;
+        if (sqr < 1e-8f || float.IsNaN(sqr) || float.IsInfinity(sqr))
+            return Quaternion.identity;
+        v /= Mathf.Sqrt(sqr);
         return new Quaternion(v.x, v.y, v.z, v.w);
     }
 }

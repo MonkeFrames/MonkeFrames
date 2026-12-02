@@ -18,6 +18,164 @@ public enum MocapRecordingState
     Saving
 }
 
+public enum MocapTargetMode
+{
+    LocalOnly = 0,
+    Everyone = 1,
+    Selected = 2
+}
+
+public class MocapPlayerInfo
+{
+    public string Key;
+    public string Name;
+    public Color Color;
+    public bool IsLocal;
+    public VRRig Rig;
+}
+
+public class TrackedRigSession
+{
+    public string Key;
+    public VRRig Rig;
+    public string PlayerName;
+    public Color PlayerColor;
+    public bool IsLocal;
+    public MocapTrack Track;
+
+    public Transform HeadTarget;
+    public Transform BodyTarget;
+    public Transform LeftHandTarget;
+    public Transform RightHandTarget;
+
+    public bool ResolveTargets()
+    {
+        if (Rig == null || !Rig.isActiveAndEnabled)
+            return false;
+
+        Transform root = Rig.transform;
+
+        HeadTarget = root.Find("rig/head")
+            ?? MocapManager.FindChildRecursive(root, "head")
+            ?? (Rig.headMesh != null ? Rig.headMesh.transform : null)
+            ?? (IsLocal && GorillaTagger.Instance != null && GorillaTagger.Instance.headCollider != null ? GorillaTagger.Instance.headCollider.transform : null)
+            ?? (Rig.head != null ? Rig.head.rigTarget : null)
+            ?? Rig.headConstraint
+            ?? root;
+
+        BodyTarget = root.Find("rig/body_pivot/body/body_new")
+            ?? root.Find("rig/body_pivot/body")
+            ?? root.Find("rig/body")
+            ?? MocapManager.FindChildRecursive(root, "body_new")
+            ?? MocapManager.FindChildRecursive(root, "body")
+            ?? (Rig.mainSkin != null ? Rig.mainSkin.transform : null)
+            ?? root;
+
+        LeftHandTarget = root.Find("rig/hand.L")
+            ?? MocapManager.FindChildRecursive(root, "hand.L")
+            ?? (Rig.leftHandTransform != null ? Rig.leftHandTransform : null)
+            ?? (Rig.leftHand != null ? Rig.leftHand.rigTarget : null)
+            ?? (IsLocal && GorillaTagger.Instance != null ? GorillaTagger.Instance.leftHandTransform : null);
+
+        RightHandTarget = root.Find("rig/hand.R")
+            ?? MocapManager.FindChildRecursive(root, "hand.R")
+            ?? (Rig.rightHandTransform != null ? Rig.rightHandTransform : null)
+            ?? (Rig.rightHand != null ? Rig.rightHand.rigTarget : null)
+            ?? (IsLocal && GorillaTagger.Instance != null ? GorillaTagger.Instance.rightHandTransform : null);
+
+        return HeadTarget != null && LeftHandTarget != null && RightHandTarget != null;
+    }
+
+    public bool IsValid()
+    {
+        if (Rig == null || !Rig.isActiveAndEnabled)
+            return false;
+        if (!IsLocal && MocapManager.KeyOf(Rig) != Key)
+            return false;
+        return true;
+    }
+
+    public MocapFrame Sample(float timestamp)
+    {
+        if (!IsValid() && Track != null && Track.Frames != null && Track.Frames.Count > 0)
+        {
+            MocapFrame last = Track.Frames[Track.Frames.Count - 1];
+            return new MocapFrame
+            {
+                Timestamp = timestamp,
+                Head = last.Head,
+                Body = last.Body,
+                LeftHand = last.LeftHand,
+                RightHand = last.RightHand,
+                LeftIndex = last.LeftIndex,
+                LeftMiddle = last.LeftMiddle,
+                LeftThumb = last.LeftThumb,
+                RightIndex = last.RightIndex,
+                RightMiddle = last.RightMiddle,
+                RightThumb = last.RightThumb
+            };
+        }
+
+        if (HeadTarget == null || LeftHandTarget == null || RightHandTarget == null)
+            ResolveTargets();
+
+        Vector3 headPos = HeadTarget != null ? HeadTarget.position : Vector3.zero;
+        Quaternion headRot = HeadTarget != null ? HeadTarget.rotation : Quaternion.identity;
+
+        Vector3 bodyPos = BodyTarget != null ? BodyTarget.position : (Rig != null ? Rig.transform.position : Vector3.zero);
+        Quaternion bodyRot = BodyTarget != null ? BodyTarget.rotation : (Rig != null ? Rig.transform.rotation : Quaternion.identity);
+
+        Vector3 leftHandPos = LeftHandTarget != null ? LeftHandTarget.position : Vector3.zero;
+        Quaternion leftHandRot = LeftHandTarget != null ? LeftHandTarget.rotation : Quaternion.identity;
+
+        Vector3 rightHandPos = RightHandTarget != null ? RightHandTarget.position : Vector3.zero;
+        Quaternion rightHandRot = RightHandTarget != null ? RightHandTarget.rotation : Quaternion.identity;
+
+        float leftIndex = 0f;
+        float leftMiddle = 0f;
+        float leftThumb = 0f;
+        float rightIndex = 0f;
+        float rightMiddle = 0f;
+        float rightThumb = 0f;
+
+        if (IsLocal && ControllerInputPoller.instance != null)
+        {
+            leftIndex = Mathf.Clamp01(ControllerInputPoller.instance.leftControllerIndexFloat);
+            leftMiddle = Mathf.Clamp01(ControllerInputPoller.instance.leftControllerGripFloat);
+            leftThumb = (ControllerInputPoller.instance.leftControllerSecondaryButton || ControllerInputPoller.instance.leftControllerPrimaryButton) ? 1.0f : 0.0f;
+
+            rightIndex = Mathf.Clamp01(ControllerInputPoller.instance.rightControllerIndexFloat);
+            rightMiddle = Mathf.Clamp01(ControllerInputPoller.instance.rightControllerGripFloat);
+            rightThumb = (ControllerInputPoller.instance.rightControllerSecondaryButton || ControllerInputPoller.instance.rightControllerPrimaryButton) ? 1.0f : 0.0f;
+        }
+        else if (Rig != null)
+        {
+            if (Rig.leftIndex != null) leftIndex = Mathf.Clamp01(Mathf.Max(Rig.leftIndex.calcT, Rig.leftIndex.triggerValue));
+            if (Rig.leftMiddle != null) leftMiddle = Mathf.Clamp01(Mathf.Max(Rig.leftMiddle.calcT, Rig.leftMiddle.gripValue));
+            if (Rig.leftThumb != null) leftThumb = (Rig.leftThumb.calcT > 0.1f || Rig.leftThumb.secondaryButtonPress || Rig.leftThumb.primaryButtonPress) ? Mathf.Clamp01(Rig.leftThumb.calcT > 0.1f ? Rig.leftThumb.calcT : 1.0f) : 0.0f;
+
+            if (Rig.rightIndex != null) rightIndex = Mathf.Clamp01(Mathf.Max(Rig.rightIndex.calcT, Rig.rightIndex.triggerValue));
+            if (Rig.rightMiddle != null) rightMiddle = Mathf.Clamp01(Mathf.Max(Rig.rightMiddle.calcT, Rig.rightMiddle.gripValue));
+            if (Rig.rightThumb != null) rightThumb = (Rig.rightThumb.calcT > 0.1f || Rig.rightThumb.secondaryButtonPress || Rig.rightThumb.primaryButtonPress) ? Mathf.Clamp01(Rig.rightThumb.calcT > 0.1f ? Rig.rightThumb.calcT : 1.0f) : 0.0f;
+        }
+
+        return new MocapFrame
+        {
+            Timestamp = timestamp,
+            Head = new MocapTransform(headPos, headRot),
+            Body = new MocapTransform(bodyPos, bodyRot),
+            LeftHand = new MocapTransform(leftHandPos, leftHandRot),
+            RightHand = new MocapTransform(rightHandPos, rightHandRot),
+            LeftIndex = leftIndex,
+            LeftMiddle = leftMiddle,
+            LeftThumb = leftThumb,
+            RightIndex = rightIndex,
+            RightMiddle = rightMiddle,
+            RightThumb = rightThumb
+        };
+    }
+}
+
 [DefaultExecutionOrder(99)]
 public class MocapManager : MonoBehaviour
 {
@@ -29,6 +187,8 @@ public class MocapManager : MonoBehaviour
     }
 
     public float SampleRate = 24f;
+    public MocapTargetMode TargetMode = MocapTargetMode.LocalOnly;
+    public HashSet<string> SelectedPlayerKeys { get; } = new() { "local" };
 
     public MocapRecordingState State { get; private set; } = MocapRecordingState.Idle;
     public MocapRecording CurrentRecording { get; private set; }
@@ -42,13 +202,18 @@ public class MocapManager : MonoBehaviour
     public VRRig CurrentRig { get; private set; }
 
     public float ElapsedRecordingTime => _isRecording ? (float)(Time.realtimeSinceStartupAsDouble - _recordingStartTime) : (_recordedDuration);
-    public int RecordedFrameCount => CurrentRecording?.Frames?.Count ?? 0;
+    public int RecordedFrameCount => CurrentRecording?.Tracks?.Count > 0
+        ? CurrentRecording.Tracks.Max(t => t.Frames?.Count ?? 0)
+        : (CurrentRecording?.Frames?.Count ?? 0);
+    public int ActiveTrackedCount => _isRecording ? _sessions.Count : GetTargetCount();
 
     private bool _isRecording = false;
     private double _recordingStartTime;
     private float _recordedDuration;
     private float _sampleAccumulator;
     private float _nextRigScanTime;
+
+    private readonly List<TrackedRigSession> _sessions = new();
 
     public MocapManager()
     {
@@ -108,7 +273,7 @@ public class MocapManager : MonoBehaviour
         SampleMotion();
     }
 
-    private static Transform FindChildRecursive(Transform parent, string childName)
+    public static Transform FindChildRecursive(Transform parent, string childName)
     {
         if (parent == null) return null;
         Transform direct = parent.Find(childName);
@@ -172,13 +337,119 @@ public class MocapManager : MonoBehaviour
                 ?? (rig.rightHand != null ? rig.rightHand.rigTarget : null)
                 ?? (GorillaTagger.Instance != null ? GorillaTagger.Instance.rightHandTransform : null);
 
-            Console.WriteLine($"[MonkeFrames::Mocap] Resolved tracking targets -> Head: '{HeadTarget?.name}', Body: '{BodyTarget?.name}', LH: '{LeftHandTarget?.name}', RH: '{RightHandTarget?.name}'");
             return HeadTarget != null && LeftHandTarget != null && RightHandTarget != null;
         }
         catch (Exception ex)
         {
             Console.WriteLine($"[MonkeFrames::Mocap] Error resolving tracking targets: {ex.Message}");
             return false;
+        }
+    }
+
+    public static string KeyOf(VRRig rig)
+    {
+        if (rig == null) return "unknown";
+        if (rig.isOfflineVRRig) return "local";
+        try
+        {
+            NetPlayer p = rig.Creator;
+            if (p != null)
+            {
+                if (!string.IsNullOrEmpty(p.UserId)) return p.UserId;
+                return "actor" + p.ActorNumber;
+            }
+        }
+        catch { }
+        return "rig" + rig.GetInstanceID();
+    }
+
+    private List<MocapPlayerInfo> _cachedLobbyPlayers = new();
+    private float _nextLobbyCacheTime = -1f;
+    private List<FileInfo> _cachedSavedRecordings = new();
+    private float _nextSavedCacheTime = -1f;
+
+    public List<MocapPlayerInfo> GetLobbyPlayers(bool forceRefresh = false)
+    {
+        if (!forceRefresh && Time.unscaledTime < _nextLobbyCacheTime && _cachedLobbyPlayers.Count > 0)
+            return _cachedLobbyPlayers;
+
+        _nextLobbyCacheTime = Time.unscaledTime + 0.5f;
+        var list = new List<MocapPlayerInfo>();
+        try
+        {
+            VRRig local = CameraModes.LocalRig();
+            if (local != null && local.isActiveAndEnabled)
+            {
+                list.Add(new MocapPlayerInfo
+                {
+                    Key = "local",
+                    Name = CameraModes.PlayerName(local),
+                    Color = local.playerColor,
+                    IsLocal = true,
+                    Rig = local
+                });
+            }
+
+            foreach (VRRig rig in FindObjectsByType<VRRig>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+            {
+                if (rig == null || !rig.isActiveAndEnabled || rig.isOfflineVRRig)
+                    continue;
+
+                NetPlayer owner = null;
+                try { owner = rig.Creator; } catch { }
+                if (owner == null || owner.IsLocal)
+                    continue;
+
+                list.Add(new MocapPlayerInfo
+                {
+                    Key = KeyOf(rig),
+                    Name = CameraModes.PlayerName(rig),
+                    Color = rig.playerColor,
+                    IsLocal = false,
+                    Rig = rig
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[MonkeFrames::Mocap] Error scanning lobby players: {ex.Message}");
+        }
+        _cachedLobbyPlayers = list;
+        return list;
+    }
+
+    public bool IsPlayerSelected(string key) => SelectedPlayerKeys.Contains(key);
+
+    public void SetPlayerSelected(string key, bool selected)
+    {
+        if (selected) SelectedPlayerKeys.Add(key);
+        else SelectedPlayerKeys.Remove(key);
+    }
+
+    public void SelectAllPlayers()
+    {
+        foreach (var p in GetLobbyPlayers(true))
+            SelectedPlayerKeys.Add(p.Key);
+    }
+
+    public void DeselectAllPlayers()
+    {
+        SelectedPlayerKeys.Clear();
+    }
+
+    public int GetTargetCount()
+    {
+        var lobby = GetLobbyPlayers();
+        switch (TargetMode)
+        {
+            case MocapTargetMode.LocalOnly:
+                return lobby.Any(p => p.IsLocal) ? 1 : 0;
+            case MocapTargetMode.Everyone:
+                return lobby.Count;
+            case MocapTargetMode.Selected:
+                return lobby.Count(p => SelectedPlayerKeys.Contains(p.Key));
+            default:
+                return 1;
         }
     }
 
@@ -190,24 +461,40 @@ public class MocapManager : MonoBehaviour
             return false;
         }
 
-        if (!ResolveTrackingTargets() || CurrentRig == null)
+        ResolveTrackingTargets();
+        EnsureDirectories();
+
+        var lobbyPlayers = GetLobbyPlayers(true);
+        var playersToRecord = new List<MocapPlayerInfo>();
+
+        foreach (var p in lobbyPlayers)
         {
-            StatusMessage = "Cannot record: Local Gorilla rig not found.";
+            bool shouldRecord = false;
+            if (TargetMode == MocapTargetMode.LocalOnly && p.IsLocal)
+                shouldRecord = true;
+            else if (TargetMode == MocapTargetMode.Everyone)
+                shouldRecord = true;
+            else if (TargetMode == MocapTargetMode.Selected && SelectedPlayerKeys.Contains(p.Key))
+                shouldRecord = true;
+
+            if (shouldRecord)
+                playersToRecord.Add(p);
+        }
+
+        if (playersToRecord.Count == 0)
+        {
+            StatusMessage = TargetMode switch
+            {
+                MocapTargetMode.LocalOnly => "Cannot record: Local Gorilla rig not found.",
+                MocapTargetMode.Selected => "Cannot record: No selected players found in lobby.",
+                _ => "Cannot record: No players found in lobby."
+            };
             UIManager.Instance.Status = StatusMessage;
             Console.WriteLine($"[MonkeFrames::Mocap] {StatusMessage}");
             return false;
         }
 
-        EnsureDirectories();
-
-        string playerName = "Gorilla";
-        Color playerColor = Color.white;
-        try
-        {
-            playerName = CameraModes.PlayerName(CurrentRig);
-            playerColor = CurrentRig.playerColor;
-        }
-        catch { }
+        var primaryPlayer = playersToRecord.Find(p => p.IsLocal) ?? playersToRecord[0];
 
         CurrentRecording = new MocapRecording
         {
@@ -217,13 +504,40 @@ public class MocapManager : MonoBehaviour
             Metadata = new MocapMetadata
             {
                 RecordedAt = DateTime.UtcNow.ToString("o"),
-                PlayerName = playerName,
-                PlayerColorHex = $"#{ColorUtility.ToHtmlStringRGBA(playerColor)}",
+                PlayerName = primaryPlayer.Name,
+                PlayerColorHex = $"#{ColorUtility.ToHtmlStringRGBA(primaryPlayer.Color)}",
                 RecorderVersion = Constants.Version,
                 CoordinateSystem = "Unity_LeftHanded_YUp"
             },
-            Frames = new List<MocapFrame>()
+            Frames = new List<MocapFrame>(),
+            Tracks = new List<MocapTrack>()
         };
+
+        _sessions.Clear();
+        foreach (var p in playersToRecord)
+        {
+            var track = new MocapTrack
+            {
+                PlayerId = p.Key,
+                PlayerName = p.Name,
+                PlayerColorHex = $"#{ColorUtility.ToHtmlStringRGBA(p.Color)}",
+                IsLocal = p.IsLocal,
+                Frames = new List<MocapFrame>()
+            };
+
+            var session = new TrackedRigSession
+            {
+                Key = p.Key,
+                Rig = p.Rig,
+                PlayerName = p.Name,
+                PlayerColor = p.Color,
+                IsLocal = p.IsLocal,
+                Track = track
+            };
+            session.ResolveTargets();
+            _sessions.Add(session);
+            CurrentRecording.Tracks.Add(track);
+        }
 
         _recordingStartTime = Time.realtimeSinceStartupAsDouble;
         _sampleAccumulator = 0f;
@@ -231,8 +545,10 @@ public class MocapManager : MonoBehaviour
         _isRecording = true;
         State = MocapRecordingState.Recording;
 
-        StatusMessage = "Recording...";
-        UIManager.Instance.Status = "Mocap: Recording local player movement...";
+        StatusMessage = playersToRecord.Count == 1
+            ? $"Recording {primaryPlayer.Name}..."
+            : $"Recording {playersToRecord.Count} players...";
+        UIManager.Instance.Status = $"Mocap: {StatusMessage}";
 
         CaptureFrame(0f);
 
@@ -250,7 +566,7 @@ public class MocapManager : MonoBehaviour
         _isRecording = false;
         _recordedDuration = (float)(Time.realtimeSinceStartupAsDouble - _recordingStartTime);
 
-        if (CurrentRecording == null || CurrentRecording.Frames.Count == 0)
+        if (CurrentRecording == null || CurrentRecording.Tracks.Count == 0 || _sessions.Count == 0)
         {
             State = MocapRecordingState.Idle;
             StatusMessage = "No frames were recorded.";
@@ -258,11 +574,14 @@ public class MocapManager : MonoBehaviour
             return;
         }
 
-        CurrentRecording.FrameCount = CurrentRecording.Frames.Count;
+        CurrentRecording.PrepareForSave();
         CurrentRecording.Duration = _recordedDuration;
 
+        int trackCount = CurrentRecording.Tracks.Count;
         State = MocapRecordingState.ReadyToSave;
-        StatusMessage = $"Recording finished: {CurrentRecording.FrameCount} frames ({_recordedDuration:0.00}s). Ready to save.";
+        StatusMessage = trackCount > 1
+            ? $"Recording finished: {CurrentRecording.FrameCount} frames across {trackCount} players ({_recordedDuration:0.00}s). Ready to save."
+            : $"Recording finished: {CurrentRecording.FrameCount} frames ({_recordedDuration:0.00}s). Ready to save.";
         UIManager.Instance.Status = StatusMessage;
     }
 
@@ -272,6 +591,7 @@ public class MocapManager : MonoBehaviour
             return;
 
         _isRecording = false;
+        _sessions.Clear();
         CurrentRecording = null;
         _recordedDuration = 0f;
         State = MocapRecordingState.Idle;
@@ -297,68 +617,76 @@ public class MocapManager : MonoBehaviour
 
     private void CaptureFrame(float timestamp)
     {
-        if (HeadTarget == null || CurrentRig == null)
+        if (_sessions.Count == 0 || CurrentRecording == null)
+            return;
+
+        if (TargetMode == MocapTargetMode.Everyone)
         {
-            if (!ResolveTrackingTargets())
-                return;
+            var lobby = GetLobbyPlayers(false);
+            int existingCount = _sessions[0].Track.Frames.Count;
+            foreach (var p in lobby)
+            {
+                if (!_sessions.Any(s => s.Key == p.Key))
+                {
+                    var newTrack = new MocapTrack
+                    {
+                        PlayerId = p.Key,
+                        PlayerName = p.Name,
+                        PlayerColorHex = $"#{ColorUtility.ToHtmlStringRGBA(p.Color)}",
+                        IsLocal = p.IsLocal,
+                        Frames = new List<MocapFrame>(existingCount + 1)
+                    };
+                    var newSession = new TrackedRigSession
+                    {
+                        Key = p.Key,
+                        Rig = p.Rig,
+                        PlayerName = p.Name,
+                        PlayerColor = p.Color,
+                        IsLocal = p.IsLocal,
+                        Track = newTrack
+                    };
+                    newSession.ResolveTargets();
+
+                    if (existingCount > 0)
+                    {
+                        MocapFrame initFrame = newSession.Sample(timestamp);
+                        var refFrames = _sessions[0].Track.Frames;
+                        for (int i = 0; i < existingCount; i++)
+                        {
+                            newTrack.Frames.Add(new MocapFrame
+                            {
+                                Timestamp = refFrames[i].Timestamp,
+                                Head = initFrame.Head,
+                                Body = initFrame.Body,
+                                LeftHand = initFrame.LeftHand,
+                                RightHand = initFrame.RightHand,
+                                LeftIndex = initFrame.LeftIndex,
+                                LeftMiddle = initFrame.LeftMiddle,
+                                LeftThumb = initFrame.LeftThumb,
+                                RightIndex = initFrame.RightIndex,
+                                RightMiddle = initFrame.RightMiddle,
+                                RightThumb = initFrame.RightThumb
+                            });
+                        }
+                    }
+
+                    _sessions.Add(newSession);
+                    CurrentRecording.Tracks.Add(newTrack);
+                }
+            }
         }
 
-        Vector3 headPos = HeadTarget != null ? HeadTarget.position : Vector3.zero;
-        Quaternion headRot = HeadTarget != null ? HeadTarget.rotation : Quaternion.identity;
-
-        Vector3 bodyPos = BodyTarget != null ? BodyTarget.position : (CurrentRig != null ? CurrentRig.transform.position : Vector3.zero);
-        Quaternion bodyRot = BodyTarget != null ? BodyTarget.rotation : (CurrentRig != null ? CurrentRig.transform.rotation : Quaternion.identity);
-
-        Vector3 leftHandPos = LeftHandTarget != null ? LeftHandTarget.position : Vector3.zero;
-        Quaternion leftHandRot = LeftHandTarget != null ? LeftHandTarget.rotation : Quaternion.identity;
-
-        Vector3 rightHandPos = RightHandTarget != null ? RightHandTarget.position : Vector3.zero;
-        Quaternion rightHandRot = RightHandTarget != null ? RightHandTarget.rotation : Quaternion.identity;
-
-        float leftIndex = 0f;
-        float leftMiddle = 0f;
-        float leftThumb = 0f;
-        float rightIndex = 0f;
-        float rightMiddle = 0f;
-        float rightThumb = 0f;
-
-        if (ControllerInputPoller.instance != null)
+        foreach (var session in _sessions)
         {
-            leftIndex = Mathf.Clamp01(ControllerInputPoller.instance.leftControllerIndexFloat);
-            leftMiddle = Mathf.Clamp01(ControllerInputPoller.instance.leftControllerGripFloat);
-            leftThumb = (ControllerInputPoller.instance.leftControllerSecondaryButton || ControllerInputPoller.instance.leftControllerPrimaryButton) ? 1.0f : 0.0f;
-
-            rightIndex = Mathf.Clamp01(ControllerInputPoller.instance.rightControllerIndexFloat);
-            rightMiddle = Mathf.Clamp01(ControllerInputPoller.instance.rightControllerGripFloat);
-            rightThumb = (ControllerInputPoller.instance.rightControllerSecondaryButton || ControllerInputPoller.instance.rightControllerPrimaryButton) ? 1.0f : 0.0f;
-        }
-        else if (CurrentRig != null)
-        {
-            if (CurrentRig.leftIndex != null) leftIndex = Mathf.Clamp01(CurrentRig.leftIndex.triggerValue);
-            if (CurrentRig.leftMiddle != null) leftMiddle = Mathf.Clamp01(CurrentRig.leftMiddle.gripValue);
-            if (CurrentRig.leftThumb != null) leftThumb = (CurrentRig.leftThumb.secondaryButtonPress || CurrentRig.leftThumb.primaryButtonPress) ? 1.0f : 0.0f;
-
-            if (CurrentRig.rightIndex != null) rightIndex = Mathf.Clamp01(CurrentRig.rightIndex.triggerValue);
-            if (CurrentRig.rightMiddle != null) rightMiddle = Mathf.Clamp01(CurrentRig.rightMiddle.gripValue);
-            if (CurrentRig.rightThumb != null) rightThumb = (CurrentRig.rightThumb.secondaryButtonPress || CurrentRig.rightThumb.primaryButtonPress) ? 1.0f : 0.0f;
+            MocapFrame frame = session.Sample(timestamp);
+            session.Track.Frames.Add(frame);
         }
 
-        MocapFrame frame = new MocapFrame
+        var primary = _sessions.Find(s => s.IsLocal) ?? _sessions[0];
+        if (primary != null && primary.Track.Frames.Count > 0)
         {
-            Timestamp = timestamp,
-            Head = new MocapTransform(headPos, headRot),
-            Body = new MocapTransform(bodyPos, bodyRot),
-            LeftHand = new MocapTransform(leftHandPos, leftHandRot),
-            RightHand = new MocapTransform(rightHandPos, rightHandRot),
-            LeftIndex = leftIndex,
-            LeftMiddle = leftMiddle,
-            LeftThumb = leftThumb,
-            RightIndex = rightIndex,
-            RightMiddle = rightMiddle,
-            RightThumb = rightThumb
-        };
-
-        CurrentRecording.Frames.Add(frame);
+            CurrentRecording.Frames.Add(primary.Track.Frames.Last());
+        }
     }
 
     public async Task<bool> SaveRecordingAsync(string customFileName = null)
@@ -389,7 +717,7 @@ public class MocapManager : MonoBehaviour
         UIManager.Instance.Status = StatusMessage;
 
         MocapRecording recordingToSave = CurrentRecording;
-        recordingToSave.FrameCount = recordingToSave.Frames.Count;
+        recordingToSave.PrepareForSave();
         recordingToSave.Duration = _recordedDuration;
 
         bool success = false;
@@ -412,10 +740,15 @@ public class MocapManager : MonoBehaviour
         if (success)
         {
             LastSavedFilePath = targetPath;
+            _nextSavedCacheTime = -1f;
             State = MocapRecordingState.Idle;
-            StatusMessage = $"Saved: {Path.GetFileName(targetPath)} ({recordingToSave.FrameCount} frames)";
+            int count = recordingToSave.Tracks?.Count ?? 1;
+            StatusMessage = count > 1
+                ? $"Saved: {Path.GetFileName(targetPath)} ({recordingToSave.FrameCount} frames, {count} players)"
+                : $"Saved: {Path.GetFileName(targetPath)} ({recordingToSave.FrameCount} frames)";
             UIManager.Instance.Status = $"Mocap: Successfully saved {Path.GetFileName(targetPath)}";
             Console.WriteLine($"[MonkeFrames::Mocap] Successfully saved recording to: {targetPath}");
+            _sessions.Clear();
             CurrentRecording = null;
             return true;
         }
@@ -429,22 +762,32 @@ public class MocapManager : MonoBehaviour
         }
     }
 
-    public List<FileInfo> GetSavedRecordings()
+    public List<FileInfo> GetSavedRecordings(bool forceRefresh = false)
     {
+        if (!forceRefresh && Time.unscaledTime < _nextSavedCacheTime)
+            return _cachedSavedRecordings;
+
+        _nextSavedCacheTime = Time.unscaledTime + 1.0f;
         EnsureDirectories();
         try
         {
             DirectoryInfo dir = new DirectoryInfo(RecordingsFolder);
-            if (!dir.Exists) return new List<FileInfo>();
+            if (!dir.Exists)
+            {
+                _cachedSavedRecordings = new List<FileInfo>();
+                return _cachedSavedRecordings;
+            }
 
-            return dir.GetFiles("*" + MocapRecording.FileExtension, SearchOption.TopDirectoryOnly)
+            _cachedSavedRecordings = dir.GetFiles("*" + MocapRecording.FileExtension, SearchOption.TopDirectoryOnly)
                 .OrderByDescending(f => f.LastWriteTime)
                 .ToList();
+            return _cachedSavedRecordings;
         }
         catch (Exception ex)
         {
             Console.WriteLine($"[MonkeFrames::Mocap] Error listing recordings: {ex.Message}");
-            return new List<FileInfo>();
+            _cachedSavedRecordings = new List<FileInfo>();
+            return _cachedSavedRecordings;
         }
     }
 }

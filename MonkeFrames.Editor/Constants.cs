@@ -15,15 +15,17 @@ public static class Constants
     public const string Version = "2.2";
     public static readonly string VersionID = $"{Version}";
 
+    private static string _buildDate;
+
     public static string BuildDate
     {
         get
         {
-            field ??= Assembly.GetExecutingAssembly()
+            _buildDate ??= Assembly.GetExecutingAssembly()
                 .GetCustomAttributes<AssemblyMetadataAttribute>()
                 .FirstOrDefault(attr => attr.Key == "BuildTime")?.Value;
 
-            return field;
+            return _buildDate;
         }
     }
 

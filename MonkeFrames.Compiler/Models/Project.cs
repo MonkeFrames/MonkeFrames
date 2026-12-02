@@ -84,14 +84,16 @@ public class Project
     /// </summary>
     public bool AutoSmooth { get; set; } = false;
 
+    private float _autoSmoothStrength = 0.7f;
+
     /// <summary>
     /// How strong <see cref="AutoSmooth"/> is: 0 = just rounds off the corners at keyframes, 1 = wide, sweeping curves.
     /// </summary>
     public float AutoSmoothStrength
     {
-        get => field;
-        set => field = Math.Clamp(value, 0f, 1f);
-    } = 0.7f;
+        get => _autoSmoothStrength;
+        set => _autoSmoothStrength = Math.Clamp(value, 0f, 1f);
+    }
 
     /// <summary>
     /// Handheld camera shake on top of the animation (After Effects' wiggle()).

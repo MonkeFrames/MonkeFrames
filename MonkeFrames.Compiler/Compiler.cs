@@ -17,14 +17,25 @@ namespace MonkeFrames.Compiler;
 public static class Compiler
 {
     /// <summary>
-    /// Asynchronously build a project.
+    /// Synchronously build a project.
     /// </summary>
     /// <param name="project">The project to build.</param>
-    public static async Task Build(Project project)
+    public static void BuildSync(Project project)
     {
-        List<Keyframe> compiledKeyframes = [];
+        if (project == null)
+            return;
+
         List<Keyframe> keys = project.Keyframes;
+        if (keys == null || keys.Count == 0)
+        {
+            project.CompiledKeyframes = new List<Keyframe>();
+            project.IsCompiled = true;
+            return;
+        }
+
+        List<Keyframe> compiledKeyframes = [];
         int n = keys.Count;
+        int fps = Math.Max(1, project.FPS);
 
         // Precompute spline data used by "Smooth" transitions.
         SplineData spline = SplineData.Create(keys, project.Smoothness);
@@ -36,7 +47,8 @@ public static class Compiler
         for (int i = 0; i < n; i++)
         {
             Keyframe keyframe = keys[i];
-            int frames = Timeline.FrameCount(keyframe.Transition.Duration, project.FPS);
+            float duration = Timeline.ClampDuration(keyframe.Transition.Duration);
+            int frames = Timeline.FrameCount(duration, fps);
 
             int nextIdx = (i + 1 == n ? i : i + 1);
             Keyframe next = keys[nextIdx];
@@ -62,7 +74,7 @@ public static class Compiler
                     if (keyframe.Transition.CustomSpeed)
                         s = Easing.Bezier(keyframe.Transition.CurveX1, keyframe.Transition.CurveY1,
                             keyframe.Transition.CurveX2, keyframe.Transition.CurveY2, s);
-                    float d = keyframe.Transition.Duration;
+                    float d = duration;
 
                     newPosition = Transitions.Hermite(spline.Positions[i], spline.PositionTangents[i],
                         spline.Positions[nextIdx], spline.PositionTangents[nextIdx], d, s);
@@ -101,24 +113,33 @@ public static class Compiler
 
                 lanes?.Apply(i, j, frames, ref newPosition, ref newRotation, ref newFOV, ref newTime);
 
-                Keyframe compiledKeyframe = new Keyframe {
-                    Position = newPosition,
-                    Rotation = newRotation.eulerAngles,
-                    FieldOfView = newFOV,
-                    MotionBlur = keyframe.MotionBlur,
-                    MotionBlurStrength = keyframe.MotionBlurStrength,
-                    TimeOfDay = newTime,
-                    Compiled = true
-                };
+                Keyframe compiledKeyframe = default;
+                compiledKeyframe.Position = newPosition;
+                compiledKeyframe.Rotation = newRotation.eulerAngles;
+                compiledKeyframe.FieldOfView = newFOV;
+                compiledKeyframe.MotionBlur = keyframe.MotionBlur;
+                compiledKeyframe.MotionBlurStrength = keyframe.MotionBlurStrength;
+                compiledKeyframe.TimeOfDay = newTime;
+                compiledKeyframe.Compiled = true;
 
                 compiledKeyframes.Add(compiledKeyframe);
             }
         }
 
-        Wiggler.Apply(project.Wiggle, compiledKeyframes, project.FPS);
+        Wiggler.Apply(project.Wiggle, compiledKeyframes, fps);
 
         project.CompiledKeyframes = compiledKeyframes;
         project.IsCompiled = true;
+    }
+
+    /// <summary>
+    /// Asynchronously build a project.
+    /// </summary>
+    /// <param name="project">The project to build.</param>
+    public static Task Build(Project project)
+    {
+        BuildSync(project);
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -162,8 +183,8 @@ public static class Compiler
                 // the camera flows through this keyframe (the path bends through it) unless a cut, the start or
                 // the end breaks it
                 bool flow = k > 0 && k < n - 1
-                    && keys[k - 1].Transition.Effect != TransitionEffect.Cut && keys[k - 1].Transition.Duration > 0f
-                    && keys[k].Transition.Effect != TransitionEffect.Cut && keys[k].Transition.Duration > 0f;
+                    && keys[k - 1].Transition.Effect != TransitionEffect.Cut && Timeline.ClampDuration(keys[k - 1].Transition.Duration) > 0f
+                    && keys[k].Transition.Effect != TransitionEffect.Cut && Timeline.ClampDuration(keys[k].Transition.Duration) > 0f;
                 a._flows[k] = flow;
                 if (flow)
                 {
@@ -277,8 +298,8 @@ public static class Compiler
                 if (k == 0 || k == n - 1)
                     continue;
 
-                float dPrev = keys[k - 1].Transition.Duration;
-                float dNext = keys[k].Transition.Duration;
+                float dPrev = Timeline.ClampDuration(keys[k - 1].Transition.Duration);
+                float dNext = Timeline.ClampDuration(keys[k].Transition.Duration);
 
                 bool flowIn = dPrev > 0 && keys[k - 1].Transition.Effect != TransitionEffect.Cut;
                 bool flowOut = dNext > 0 && keys[k].Transition.Effect != TransitionEffect.Cut;
@@ -287,6 +308,8 @@ public static class Compiler
                     continue;
 
                 float span = dPrev + dNext;
+                if (span <= 0f)
+                    continue;
                 data.PositionTangents[k] = (data.Positions[k + 1] - data.Positions[k - 1]) / span * smoothness;
                 data.RotationTangents[k] = (data.Rotations[k + 1] - data.Rotations[k - 1]) / span * smoothness;
                 data.FovTangents[k] = (fov[k + 1] - fov[k - 1]) / span * smoothness;

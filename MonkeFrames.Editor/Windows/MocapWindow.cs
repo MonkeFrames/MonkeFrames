@@ -13,12 +13,15 @@ namespace MonkeFrames.Editor.Windows;
 public class MocapWindow : IEditorWindow
 {
     public string Name => "Mocap";
-    public Rect Rect => new Rect(100, 80, 480, 620);
+    public Rect Rect => new Rect(100, 80, 500, 690);
 
     private Vector2 _recordingsScroll;
+    private Vector2 _playersScroll;
     private readonly string[] _fpsOptions = new[] { "24 FPS", "30 FPS", "60 FPS" };
     private readonly float[] _fpsValues = new[] { 24f, 30f, 60f };
     private int _selectedFpsIndex = 0;
+
+    private readonly string[] _modeOptions = new[] { "Local Only", "Everyone", "Selected" };
 
     public void OnDraw()
     {
@@ -117,7 +120,97 @@ public class MocapWindow : IEditorWindow
         Widgets.Divider(12, y + 2, w - 24);
         y += 14f;
 
-        GUI.Label(new Rect(16, y, 160, 24), "Sample Rate:", Theme.Label);
+        // Target Mode selection
+        GUI.Label(new Rect(16, y, 120, 24), "Target:", Theme.Label);
+
+        Rect modeSegRect = new Rect(140, y, w - 156, 26);
+        GUI.enabled = state != MocapRecordingState.Recording && state != MocapRecordingState.Saving;
+        int currentMode = (int)mm.TargetMode;
+        int newMode = Widgets.Segmented("mocap.targetmode", modeSegRect, currentMode, _modeOptions);
+        if (newMode != currentMode && newMode >= 0 && newMode < _modeOptions.Length)
+        {
+            mm.TargetMode = (MocapTargetMode)newMode;
+        }
+        GUI.enabled = true;
+        y += 32f;
+
+        // If Selected mode, show player selection box
+        if (mm.TargetMode == MocapTargetMode.Selected)
+        {
+            var lobbyPlayers = mm.GetLobbyPlayers();
+            float selBoxH = 116f;
+            Rect selBox = new Rect(12, y, w - 24, selBoxH);
+            Theme.Fill(selBox, Theme.Field, 8);
+
+            Rect selHeaderRect = new Rect(selBox.x + 8, selBox.y + 4, 200, 20);
+            GUI.Label(selHeaderRect, $"Select Players ({mm.SelectedPlayerKeys.Count} selected):", Theme.MutedSmall);
+
+            GUI.enabled = state != MocapRecordingState.Recording && state != MocapRecordingState.Saving;
+            if (GUI.Button(new Rect(selBox.xMax - 132, selBox.y + 3, 60, 20), "All"))
+            {
+                mm.SelectAllPlayers();
+            }
+            if (GUI.Button(new Rect(selBox.xMax - 68, selBox.y + 3, 60, 20), "Clear"))
+            {
+                mm.DeselectAllPlayers();
+            }
+            GUI.enabled = true;
+
+            float plListY = selBox.y + 26f;
+            float plListH = selBoxH - 30f;
+            Rect plScrollArea = new Rect(selBox.x + 4, plListY, selBox.width - 8, plListH);
+            float plContentH = Mathf.Max(lobbyPlayers.Count * 26f + 4f, plListH - 2f);
+            Rect plContentRect = new Rect(0, 0, plScrollArea.width - 16f, plContentH);
+
+            _playersScroll = GUI.BeginScrollView(plScrollArea, _playersScroll, plContentRect);
+
+            if (lobbyPlayers.Count == 0)
+            {
+                GUI.Label(new Rect(0, plListH / 2f - 10, plContentRect.width, 20), "No players detected in lobby.", Theme.MutedCenter);
+            }
+            else
+            {
+                for (int i = 0; i < lobbyPlayers.Count; i++)
+                {
+                    var p = lobbyPlayers[i];
+                    Rect row = new Rect(2, 2 + i * 26f, plContentRect.width - 4, 24f);
+
+                    bool isSelected = mm.IsPlayerSelected(p.Key);
+                    bool hover = row.Contains(Event.current.mousePosition);
+                    if (hover)
+                        Theme.Fill(row, Theme.Raised.WithAlpha(0.5f), 4);
+
+                    Theme.Dot(new Vector2(row.x + 10, row.center.y), 5f, p.Color);
+
+                    Rect toggleRect = new Rect(row.x + 22, row.y + 2, 20, 20);
+                    GUI.enabled = state != MocapRecordingState.Recording && state != MocapRecordingState.Saving;
+                    bool newSelected = GUI.Toggle(toggleRect, isSelected, "");
+                    if (newSelected != isSelected)
+                    {
+                        mm.SetPlayerSelected(p.Key, newSelected);
+                    }
+                    GUI.enabled = true;
+
+                    string displayName = p.Name + (p.IsLocal ? " (You)" : "");
+                    Color nameColor = isSelected ? Theme.Text : Theme.TextMuted;
+                    Theme.DrawText(new Rect(row.x + 46, row.y + 2, row.width - 50, 20), displayName, Theme.Label, nameColor);
+
+                    if (Event.current.type == EventType.MouseDown && row.Contains(Event.current.mousePosition))
+                    {
+                        if (state != MocapRecordingState.Recording && state != MocapRecordingState.Saving)
+                        {
+                            mm.SetPlayerSelected(p.Key, !isSelected);
+                            Event.current.Use();
+                        }
+                    }
+                }
+            }
+            GUI.EndScrollView();
+            y += selBoxH + 8f;
+        }
+
+        // Sample Rate
+        GUI.Label(new Rect(16, y, 120, 24), "Sample Rate:", Theme.Label);
 
         Rect segRect = new Rect(140, y, w - 156, 26);
         GUI.enabled = state != MocapRecordingState.Recording && state != MocapRecordingState.Saving;
@@ -128,8 +221,9 @@ public class MocapWindow : IEditorWindow
             mm.SampleRate = _fpsValues[newFpsIndex];
         }
         GUI.enabled = true;
-        y += 34f;
+        y += 32f;
 
+        // Metrics box
         Rect metricsBox = new Rect(12, y, w - 24, 110);
         Theme.Fill(metricsBox, Theme.Surface, 8);
 
@@ -149,9 +243,26 @@ public class MocapWindow : IEditorWindow
         Theme.DrawText(new Rect(mx + 270, my, 100, 20), frames.ToString(), Theme.Label, Theme.Accent);
         my += 24f;
 
-        string targetName = mm.CurrentRig != null ? CameraModes.PlayerName(mm.CurrentRig) : "Local Gorilla";
-        GUI.Label(new Rect(mx, my, 100, 20), "Target:", Theme.MutedSmall);
-        Theme.DrawText(new Rect(mx + 80, my, 250, 20), targetName, Theme.Label, Theme.Text);
+        string targetDesc;
+        switch (mm.TargetMode)
+        {
+            case MocapTargetMode.Everyone:
+                int count = mm.ActiveTrackedCount;
+                targetDesc = $"Everyone in Lobby ({count} player{(count == 1 ? "" : "s")})";
+                break;
+            case MocapTargetMode.Selected:
+                int sel = mm.SelectedPlayerKeys.Count;
+                int lobbyTotal = mm.GetLobbyPlayers().Count;
+                targetDesc = $"Selected ({sel} of {lobbyTotal} players)";
+                break;
+            default:
+                string targetName = mm.CurrentRig != null ? CameraModes.PlayerName(mm.CurrentRig) : "Local Gorilla";
+                targetDesc = $"Local: {targetName}";
+                break;
+        }
+
+        GUI.Label(new Rect(mx, my, 100, 20), "Recording:", Theme.MutedSmall);
+        Theme.DrawText(new Rect(mx + 80, my, 250, 20), targetDesc, Theme.Label, Theme.Text);
         my += 24f;
 
         bool headOk = mm.HeadTarget != null;
@@ -168,9 +279,9 @@ public class MocapWindow : IEditorWindow
         DrawStatusChip(ref tx, my, "R.Hand", rightHandOk);
         DrawStatusChip(ref tx, my, "Fingers", true);
 
-        y += metricsBox.height + 14f;
+        y += metricsBox.height + 12f;
         Widgets.Divider(12, y, w - 24);
-        y += 10f;
+        y += 8f;
 
         GUI.Label(new Rect(16, y, 220, 22), "SAVED RECORDINGS (.mfmc)", Theme.Header);
 

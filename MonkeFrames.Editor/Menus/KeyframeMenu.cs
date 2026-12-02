@@ -12,6 +12,12 @@ public class KeyframeMenu : IEditorMenu
     [EditorMenuItem("New", Shortcut = "V")]
     public void NewKeyframe()
     {
+        var studio = Replays.ReplayStudio.Instance;
+        if (studio != null && studio.Active)
+        {
+            studio.AddKeyframeAtPlayhead();
+            return;
+        }
         KeyframeManager.Instance.CreateKeyframe();
     }
 
@@ -29,7 +35,14 @@ public class KeyframeMenu : IEditorMenu
             UIManager.Instance.Status = "Please select a keyframe in the keyframe editor before performing this action.";
             return;
         }
-        
+
+        var studio = Replays.ReplayStudio.Instance;
+        if (studio != null && studio.Active)
+        {
+            studio.UpdateSelected();
+            return;
+        }
+
         KeyframeManager.Instance.CreateKeyframe(replaceKeyframeIdx: UIManager.Instance.Selection);
     }
 

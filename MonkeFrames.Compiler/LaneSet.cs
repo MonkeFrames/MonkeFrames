@@ -43,7 +43,7 @@ internal class LaneSet
 
         var s = new LaneSet { _p = project, _keys = keys, _start = new float[keys.Count + 1] };
         for (int i = 0; i < keys.Count; i++)
-            s._start[i + 1] = s._start[i] + Mathf.Max(0f, keys[i].Transition.Duration);
+            s._start[i + 1] = s._start[i] + Timeline.ClampDuration(keys[i].Transition.Duration);
         s._pos = s.Make(KeyLanes.Position);
         s._rot = s.Make(KeyLanes.Rotation);
         s._zoom = s.Make(KeyLanes.Zoom);
@@ -126,7 +126,7 @@ internal class LaneSet
     /// <summary>Replace the values of every property that has its own keyframes / timing.</summary>
     public void Apply(int seg, int j, int frames, ref Vector3 pos, ref Quaternion rot, ref float fov, ref float time)
     {
-        float d = Mathf.Max(0f, _keys[seg].Transition.Duration);
+        float d = Timeline.ClampDuration(_keys[seg].Transition.Duration);
         float t = _start[seg] + (frames > 0 ? d * j / frames : 0f);
         int a, b; float s; PathKind kind; bool sst;
 
@@ -236,15 +236,28 @@ public static class Timeline
     {
         var s = new float[keys.Count + 1];
         for (int i = 0; i < keys.Count; i++)
-            s[i + 1] = s[i] + Mathf.Max(0f, keys[i].Transition.Duration);
+            s[i + 1] = s[i] + ClampDuration(keys[i].Transition.Duration);
         return s;
+    }
+
+    internal static float ClampDuration(float duration)
+    {
+        if (float.IsNaN(duration) || float.IsInfinity(duration) || duration <= 0f)
+            return 0f;
+        return Math.Min(duration, 3600f);
     }
 
     /// <summary>
     /// Frames a transition lasts: duration x FPS rounded up, ignoring float noise (7 / 60 s is 7 frames, not 8;
     /// 0.1 s at 60 FPS is 6 frames).
     /// </summary>
-    public static int FrameCount(float duration, int fps) => Math.Max(0, (int)Math.Ceiling(duration * fps - 1e-3));
+    public static int FrameCount(float duration, int fps)
+    {
+        if (fps <= 0) return 0;
+        float clamped = ClampDuration(duration);
+        if (clamped <= 0f) return 0;
+        return Math.Max(0, (int)Math.Ceiling((double)clamped * fps - 1e-3));
+    }
 
     /// <summary>First compiled frame of every keyframe; the extra last entry is the total frame count.</summary>
     public static int[] FrameStarts(List<Keyframe> keys, int fps)
