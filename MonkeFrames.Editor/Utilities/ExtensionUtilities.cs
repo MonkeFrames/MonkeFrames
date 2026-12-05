@@ -66,8 +66,7 @@ public static class ExtensionUtilities
                 continue;
             }
 
-            var winMgr = new IEditorWindowManager(framesWindow.Name, framesWindow.Size,
-                framesWindow.OnOpen, framesWindow.OnClose, framesWindow.OnDraw);
+            var winMgr = new IEditorWindowManager(framesWindow);
 
             UIManager.Instance.Windows.Add(winMgr);
             ExtensionWindows.Add(winMgr);

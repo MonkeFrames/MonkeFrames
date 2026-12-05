@@ -29,12 +29,28 @@ public class ExtensionsMenu : IEditorMenu
         if (string.IsNullOrEmpty(filePath))
             return;
 
-        string extensionPath = Path.Combine(Constants.DataFolder, "extensions", Path.GetFileName(filePath));
-        File.Copy(filePath, extensionPath, true);
+        string extensionPath = Path.Combine(ExtensionsFolder, Path.GetFileName(filePath));
+        try
+        {
+            Directory.CreateDirectory(ExtensionsFolder);
+            // Picking a file that's already in the extensions folder would copy it onto itself.
+            if (!SamePath(filePath, extensionPath))
+                File.Copy(filePath, extensionPath, true);
+        }
+        catch (System.Exception ex)
+        {
+            UIManager.Instance.Status = "Couldn't install the extension: " + ex.Message;
+            return;
+        }
 
         UIManager.Instance.ReloadExtensions();
         UIManager.Instance.Status = "Extension installed.";
     }
+
+    private static string ExtensionsFolder => Path.Combine(Constants.DataFolder, "extensions");
+
+    private static bool SamePath(string a, string b) =>
+        string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), System.StringComparison.OrdinalIgnoreCase);
 
     [EditorMenuItem("Uninstall")]
     public void UninstallButton()
@@ -42,12 +58,24 @@ public class ExtensionsMenu : IEditorMenu
         string filePath = Win32Utilities.OpenFile(
             "Select extension file",
             "MonkeFrames extension (*.mfextension)\0*.mfextension\0All Files\0*.*",
-            Path.Combine(Constants.DataFolder, "extensions"));
+            ExtensionsFolder);
 
         if (string.IsNullOrEmpty(filePath))
             return;
 
-        File.Delete(filePath);
+        // The dialog can browse anywhere: only ever delete files that are actually installed extensions.
+        if (!SamePath(Path.GetDirectoryName(filePath), ExtensionsFolder))
+        {
+            UIManager.Instance.Status = "Pick an extension inside the MonkeFrames extensions folder to uninstall it.";
+            return;
+        }
+
+        try { File.Delete(filePath); }
+        catch (System.Exception ex)
+        {
+            UIManager.Instance.Status = "Couldn't uninstall the extension: " + ex.Message;
+            return;
+        }
 
         UIManager.Instance.ReloadExtensions();
         UIManager.Instance.Status = "Extension uninstalled.";

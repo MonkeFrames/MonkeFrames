@@ -194,19 +194,19 @@ public class UIManager : MonoBehaviour
 
     public void OpenWindow(string menuName)
     {
-        Windows.First(w => w.Window.Name == menuName).Visible = true;
+        Windows.First(w => w.Name == menuName).Visible = true;
         Console.WriteLine($"[MonkeFrames::UIManager] {menuName}.Visible = true;");
     }
 
     public void CloseWindow(string menuName)
     {
-        Windows.First(w => w.Window.Name == menuName).Visible = false;
+        Windows.First(w => w.Name == menuName).Visible = false;
         Console.WriteLine($"[MonkeFrames::UIManager] {menuName}.Visible = false;");
     }
 
     public void ToggleWindow(string menuName)
     {
-        var w = Windows.FirstOrDefault(w => w.Window.Name == menuName);
+        var w = Windows.FirstOrDefault(w => w.Name == menuName);
         if (w != null)
             w.Visible = !w.Visible;
         Console.WriteLine($"[MonkeFrames::UIManager] {menuName}.Visible = {w?.Visible ?? false};");

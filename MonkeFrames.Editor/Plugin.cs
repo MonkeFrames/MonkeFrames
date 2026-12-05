@@ -5,12 +5,7 @@ using System;
 using System.Collections;
 using GorillaTagScripts.Subscription.AlarmClocks;
 using UnityEngine;
-using System.Threading.Tasks;
 using MonkeFrames.Extensions;
-using MonkeFrames.Editor.Utilities;
-
-
-
 
 #if DEBUG
 using System.Runtime.InteropServices;
@@ -30,11 +25,10 @@ public class Plugin : BaseUnityPlugin
         HarmonyLib.Harmony.CreateAndPatchAll(typeof(Plugin).Assembly, Constants.Guid);
         GorillaTagger.OnPlayerSpawned(OnPlayerSpawned);
     }
-
-    /// <summary>The game says the player spawned: set up once the rig (and the alarm clocks) are ready.</summary>
+    
     public static void OnPlayerSpawned()
     {
-        // The callback can fire more than once; only ever initialise one editor.
+        // The callback can fire more than once; only ever initialise one editor
         if (_instance == null || _instance._initializing || _instance._initialized)
             return;
 

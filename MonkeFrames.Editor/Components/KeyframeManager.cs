@@ -505,6 +505,16 @@ public class KeyframeManager : MonoBehaviour
 
     public void LoadProject(Project p)
     {
+        if (p == null)
+        {
+            UIManager.Instance.Status = "That project file is empty or couldn't be read.";
+            return;
+        }
+
+        // Older or hand-edited files can leave these out.
+        p.Keyframes ??= new List<Keyframe>();
+        p.PlacedObjects ??= new List<PlacedObject>();
+
         UIManager.Instance.Selection = -1;
         _extraSelection.Clear();
         Project = p;
@@ -513,29 +523,56 @@ public class KeyframeManager : MonoBehaviour
         ObjectManager.Instance?.SyncWithProject();
     }
 
-    public void StartBuild()
+    public void StartBuild() => StartBuildCore(play: false);
+
+    public void StartBuildAndRun() => StartBuildCore(play: true);
+
+    private void StartBuildCore(bool play)
     {
-        Task.Run(async () => {
-            MonkeFrames.Extensions.ExtensionManager.CallMethod("OnCompilationStart", Project);
-            IsCompiling = true;
-            await Task.Delay(100); // give frame time to process
-            await Project.Build();
-            IsCompiling = false;
-            MonkeFrames.Extensions.ExtensionManager.CallMethod("OnCompilationEnd", Project);
-        });
+        if (IsCompiling || Project == null)
+            return;
+        StartCoroutine(BuildRoutine(Project, play));
     }
 
-    public void StartBuildAndRun()
+    /// <summary>
+    /// Compiles on the main thread (like the Player and Advanced Keyframe Editor previews, which rebuild on every
+    /// change), so playback, extension callbacks and the editors never race a background build. IsCompiling is
+    /// always cleared, even when the build fails, so the editor never stays locked.
+    /// </summary>
+    private System.Collections.IEnumerator BuildRoutine(Project project, bool play)
     {
-        Task.Run(async () => {
-            MonkeFrames.Extensions.ExtensionManager.CallMethod("OnCompilationStart", Project);
-            IsCompiling = true;
-            await Task.Delay(100); // give frame time to process
-            await Project.Build();
-            IsCompiling = false;
-            MonkeFrames.Extensions.ExtensionManager.CallMethod("OnCompilationEnd", Project);
-            CameraManager.Instance.StartPlayback();
-        });
+        IsCompiling = true;
+        try { MonkeFrames.Extensions.ExtensionManager.CallMethod("OnCompilationStart", project); }
+        catch (Exception ex) { Console.WriteLine($"[MonkeFrames::KeyframeManager] OnCompilationStart failed: {ex}"); }
+
+        yield return null; // let the compile spinner draw
+
+        Exception failure = null;
+        try { MonkeFrames.Compiler.Compiler.BuildSync(project); }
+        catch (Exception ex) { failure = ex; }
+        finally { IsCompiling = false; }
+
+        if (failure != null)
+        {
+            Console.WriteLine($"[MonkeFrames::KeyframeManager] Build failed: {failure}");
+            UIManager.Instance.Status = "Couldn't compile the project: " + failure.Message;
+            yield break;
+        }
+
+        try { MonkeFrames.Extensions.ExtensionManager.CallMethod("OnCompilationEnd", project); }
+        catch (Exception ex) { Console.WriteLine($"[MonkeFrames::KeyframeManager] OnCompilationEnd failed: {ex}"); }
+
+        // The project could have been closed / replaced while it compiled.
+        if (!play || project != Project)
+            yield break;
+
+        if (project.CompiledKeyframes == null || project.CompiledKeyframes.Count == 0)
+        {
+            UIManager.Instance.Status = "Nothing to play: add some keyframes first.";
+            yield break;
+        }
+
+        CameraManager.Instance.StartPlayback();
     }
 
     public Keyframe CreateKeyframe(int replaceKeyframeIdx = -1, bool lookAtPlayer = false)
@@ -574,6 +611,8 @@ public class KeyframeManager : MonoBehaviour
             k.Transition = old.Transition;
             k.MotionBlur = old.MotionBlur;
             k.MotionBlurStrength = old.MotionBlurStrength;
+            k.TimeOfDay = old.TimeOfDay;
+            k.Keys = old.Keys;
 
             if (Objects.TryGetValue(old, out GameObject oldOrb))
             {

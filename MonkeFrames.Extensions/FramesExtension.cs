@@ -95,8 +95,8 @@ public abstract class FramesExtension
         var ofn = new OPENFILENAME();
         ofn.lStructSize = Marshal.SizeOf(ofn);
         
-        ofn.lpstrFilter = filter.Replace('|', '\0').Replace(';', '\0');
-        
+        ofn.lpstrFilter = FilterString(filter);
+
         ofn.lpstrFile = new string(new char[256]);
         ofn.nMaxFile = ofn.lpstrFile.Length;
 
@@ -129,8 +129,8 @@ public abstract class FramesExtension
         var ofn = new OPENFILENAME();
         ofn.lStructSize = Marshal.SizeOf(ofn);
         
-        ofn.lpstrFilter = filter.Replace('|', '\0').Replace(';', '\0');
-        
+        ofn.lpstrFilter = FilterString(filter);
+
         ofn.lpstrFile = new string(new char[260]);
         ofn.nMaxFile = ofn.lpstrFile.Length;
 
@@ -140,7 +140,7 @@ public abstract class FramesExtension
         ofn.nMaxFileTitle = ofn.lpstrFileTitle.Length;
         
         ofn.lpstrTitle = title;
-        ofn.lpstrDefExt = default;
+        ofn.lpstrDefExt = string.IsNullOrEmpty(defaultExtension) ? null : defaultExtension.TrimStart('.');
         
         ofn.Flags = (int)flags; 
 
@@ -148,6 +148,13 @@ public abstract class FramesExtension
             return ofn.lpstrFile;
         
         return null;
+    }
+
+    // Win32 wants "Name\0Pattern\0...\0\0": the list must end with two nulls (the marshaller adds only one).
+    private static string FilterString(string filter)
+    {
+        string s = (filter ?? "All Files (*.*)|*.*").Replace('|', '\0').Replace(';', '\0');
+        return s.Length > 0 && s[s.Length - 1] == '\0' ? s : s + "\0";
     }
 
     /// <summary>

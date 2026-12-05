@@ -1808,7 +1808,7 @@ public class AdvancedKeyframeEditor : IEditorWindow
     {
         var idx = SelectedIndices().ToList();
         if (idx.Count < 2) { idx = Enumerable.Range(0, Keys.Count).ToList(); }
-        int a = idx.First(), b = idx.Last();
+        int a = idx.Count > 0 ? idx.First() : 0, b = idx.Count > 0 ? idx.Last() : 0;
         if (b - a < 2) { UIManager.Instance.Status = "Roving needs at least three keyframes (select the first and last of the stretch)."; return; }
         float[] sp = _speed[KeyLanes.Position];
         var dist = new float[b - a + 1];

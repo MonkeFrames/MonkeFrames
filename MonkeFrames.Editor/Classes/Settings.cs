@@ -139,15 +139,28 @@ public class Settings
             Converters = { new ColorConverter() }
         };
 
-        if (!File.Exists(SystemUtilities.Combine(Constants.DataFolder, "config.json")))
+        string path = SystemUtilities.Combine(Constants.DataFolder, "config.json");
+        if (!File.Exists(path))
         {
             current = new Settings { UiVersion = 1 };
             return;
         }
 
-        string prefs = File.ReadAllText(SystemUtilities.Combine(Constants.DataFolder, "config.json"));
-        current = JsonConvert.DeserializeObject<Settings>(prefs, settings) ?? new Settings();
+        try
+        {
+            string prefs = File.ReadAllText(path);
+            current = JsonConvert.DeserializeObject<Settings>(prefs, settings) ?? new Settings { UiVersion = 1 };
+        }
+        catch (System.Exception ex)
+        {
+            // A damaged config (e.g. the game closed mid-save) must not stop MonkeFrames from starting.
+            // Keep the broken file next to it so nothing is lost, and start from defaults.
+            System.Console.WriteLine($"[MonkeFrames::Settings] config.json couldn't be read, using defaults: {ex.Message}");
+            try { File.Copy(path, path + ".broken", true); } catch { }
+            current = new Settings { UiVersion = 1 };
+        }
         current.Sources ??= new SourcesSettings();
+        current.FirstPerson ??= new FirstPersonSettings();
 
         // 2.13: the default accent is yellow (was pure blue); a changed colour is kept
         if (current.UiVersion < 1)
@@ -174,9 +187,22 @@ public class Settings
         string json = JsonConvert.SerializeObject(current, settings);
 
         Directory.CreateDirectory(Constants.DataFolder);
-        File.WriteAllText(SystemUtilities.Combine(Constants.DataFolder, "config.json"), json);
+        // Write to a temp file and swap it in, so a crash mid-save can't leave a half-written config.
+        string path = SystemUtilities.Combine(Constants.DataFolder, "config.json");
+        string temp = path + ".tmp";
+        File.WriteAllText(temp, json);
+        try
+        {
+            if (File.Exists(path)) File.Replace(temp, path, null);
+            else File.Move(temp, path);
+        }
+        catch (IOException)
+        {
+            File.Copy(temp, path, true);
+            File.Delete(temp);
+        }
 
-        KeyframeManager.Instance.RefreshOrbs();
+        KeyframeManager.Instance?.RefreshOrbs();
     }
 }
 

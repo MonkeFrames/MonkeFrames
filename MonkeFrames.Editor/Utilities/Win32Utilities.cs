@@ -9,18 +9,32 @@ public class Win32Utilities
     [DllImport("Comdlg32.dll", SetLastError = true, ThrowOnUnmappableChar = true, CharSet = CharSet.Auto)]
     public static extern bool GetOpenFileName([In, Out] OpenFileName ofn);
 
+    [DllImport("Comdlg32.dll", SetLastError = true, ThrowOnUnmappableChar = true, CharSet = CharSet.Auto)]
+    public static extern bool GetSaveFileName([In, Out] OpenFileName ofn);
+
+    private const int OFN_NOCHANGEDIR = 0x00000008;
+    private const int MaxPath = 1024;
+
+    /// <summary>Win32 wants "Name\0Pattern\0...\0\0"; the marshaller adds only one null, so make sure there's another.</summary>
+    private static string FilterString(string filter)
+    {
+        if (string.IsNullOrEmpty(filter)) filter = "All Files\0*.*\0";
+        return filter[filter.Length - 1] == '\0' ? filter : filter + "\0";
+    }
+
     public static string OpenFile(string title = "Open File", string filter = "All Files\0*.*\0\0", string initialFolder = @"C:\")
     {
         OpenFileName ofn = new OpenFileName();
         ofn.structSize = Marshal.SizeOf(ofn);
-        ofn.file = new string(new char[256]);
+        ofn.file = new string(new char[MaxPath]);
         ofn.maxFile = ofn.file.Length;
         ofn.fileTitle = new string(new char[64]);
         ofn.maxFileTitle = ofn.fileTitle.Length;
         ofn.initialDir = initialFolder;
         ofn.title = title;
-        ofn.filter = filter;
-        ofn.flags = 0x00080000 | 0x00001000 | 0x00000800; // OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST
+        ofn.filter = FilterString(filter);
+        // OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST; NOCHANGEDIR keeps the game's working directory as it was
+        ofn.flags = 0x00080000 | 0x00001000 | 0x00000800 | OFN_NOCHANGEDIR;
 
         if (GetOpenFileName(ofn))
         {
@@ -32,13 +46,13 @@ public class Win32Utilities
     private const int OFN_OVERWRITEPROMPT = 0x00000002;
     private const int OFN_PATHMUSTEXIST = 0x00000800;
 
-    public static void SaveFile(string title, string content, string extension, string filter, string initialDir = @"C:\")
+    public static string SaveFile(string title, string content, string extension, string filter, string initialDir = @"C:\")
     {
         OpenFileName ofn = new OpenFileName();
 
         ofn.structSize = Marshal.SizeOf(ofn);
 
-        ofn.file = new string(new char[256]);
+        ofn.file = new string(new char[MaxPath]);
         ofn.maxFile = ofn.file.Length;
         ofn.fileTitle = new string(new char[64]);
         ofn.maxFileTitle = ofn.fileTitle.Length;
@@ -46,18 +60,19 @@ public class Win32Utilities
         ofn.title = title;
         ofn.initialDir = initialDir;
 
-        ofn.filter = filter;
+        ofn.filter = FilterString(filter);
         ofn.defExt = extension;
 
-        ofn.flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+        ofn.flags = 0x00080000 | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 
-        if (GetOpenFileName(ofn))
-        {
-            string chosenFilePath = ofn.file;
+        // A save dialog (not an open dialog), so it says "Save" and asks before overwriting a file.
+        if (!GetSaveFileName(ofn))
+            return null;
 
-            File.WriteAllText(chosenFilePath, content);
-            Console.WriteLine($"Wrote to {chosenFilePath}");
-        }
+        string chosenFilePath = ofn.file;
+        File.WriteAllText(chosenFilePath, content);
+        Console.WriteLine($"Wrote to {chosenFilePath}");
+        return chosenFilePath;
     }
 
     public static void ShowMessageDialog(string title, string content)

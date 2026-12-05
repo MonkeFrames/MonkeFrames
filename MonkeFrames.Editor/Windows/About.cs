@@ -75,7 +75,7 @@ public class About : IEditorWindow
         {
             Process.Start(new ProcessStartInfo
             {
-                FileName = "https://github.com/sirkingbinx/MonkeFrames",
+                FileName = "https://github.com/MonkeFrames/MonkeFrames",
                 UseShellExecute = true
             });
         }

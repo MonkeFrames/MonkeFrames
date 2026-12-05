@@ -197,6 +197,10 @@ public class SpectatorCams : MonoBehaviour
             return;
         if (ev.CustomData is not float[] d || d.Length < 11 || d[0] != Magic)
             return;
+        // Packets come from other players: anything non-finite (NaN / infinity) would break the camera's transform.
+        for (int i = 0; i < d.Length && i < 15; i++)
+            if (float.IsNaN(d[i]) || float.IsInfinity(d[i]))
+                return;
 
         int actor = ev.Sender;
         if (!_remote.TryGetValue(actor, out RemoteCam rc))

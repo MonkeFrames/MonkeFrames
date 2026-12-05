@@ -1,33 +1,37 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using MonkeFrames.Editor.Classes;
 using MonkeFrames.Editor.Components;
 using MonkeFrames.Editor.Interfaces;
 using MonkeFrames.Editor.UI;
-using MonkeFrames.Editor.Utilities;
-using MonkeFrames.Extensions;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.Networking;
 
 namespace MonkeFrames.Editor.Windows;
 
-/// <summary>Browse, inspect, install, and uninstall extensions published to the MonkeFrames marketplace.</summary>
+/// <summary>
+/// Browse, install, update and uninstall MonkeFrames extensions published on MonkeForge
+/// (GET /api/v1/mods/com.monkeframes.monkeframes/extensions).
+/// </summary>
 public class ExtensionMarketplace : IEditorWindow
 {
-    private const string GalleryUrl = "https://extensions.monkeframes.com/api/gallery";
-    private const string DetailUrl = "https://extensions.monkeframes.com/api/extension?id=";
     private const float RowHeight = 112f;
+    private const int PageSize = 100;
+    private const int MaxPages = 20;
 
     public string Name => "Extension Marketplace";
     public Rect Rect => new Rect(Mathf.Max(12, (Screen.width - 900) / 2), Mathf.Max(36, (Screen.height - 680) / 2),
         Mathf.Min(900, Screen.width - 24), Mathf.Min(680, Screen.height - 50));
 
     private readonly List<JObject> _extensions = new();
-    private readonly Dictionary<string, JObject> _details = new();
     private readonly Dictionary<string, Texture2D> _textures = new();
     private readonly HashSet<string> _textureLoads = new();
     private Vector2 _scroll;
@@ -35,118 +39,96 @@ public class ExtensionMarketplace : IEditorWindow
     private float _detailContentHeight = 1000f;
     private string _query = "";
     private string _error = "";
-    private string _loadingId = "";
-    private string _pendingInstallId = "";
-    private string _selectedId = "";
+    private string _selectedGuid = "";
     private string _status = "Loading marketplace...";
     private bool _loadingGallery;
-    private bool _loadingDetail;
     private bool _busy;
-    private bool? _verifiedFilter;
-    private bool _oldestFirst;
+    private int _filter;       // 0 all, 1 featured, 2 verified publishers
+    private int _sort;         // 0 recently updated, 1 most downloaded, 2 name
     private int _imageIndex;
+    private int _loadGeneration;
 
     public void OnOpen()
     {
-        _selectedId = "";
-        _details.Clear();
+        _selectedGuid = "";
         _error = "";
         FetchGallery();
     }
 
     public void OnClose() { }
 
-    private static string Field(JObject obj, params string[] names)
+    // =====================================================================
+    //  MonkeForge mod objects
+    // =====================================================================
+
+    private static string Str(JToken obj, string name) =>
+        obj is JObject o && o.TryGetValue(name, out JToken t) && t.Type != JTokenType.Null && t.Type != JTokenType.Object && t.Type != JTokenType.Array
+            ? t.ToString() : "";
+
+    private static bool Bool(JToken obj, string name) =>
+        obj is JObject o && o.TryGetValue(name, out JToken t) && t.Type == JTokenType.Boolean && (bool)t;
+
+    private static long Long(JToken obj, string name) =>
+        obj is JObject o && o.TryGetValue(name, out JToken t) && (t.Type == JTokenType.Integer || t.Type == JTokenType.Float) ? (long)t : 0;
+
+    private static string Guid(JObject m) => Str(m, "guid");
+    private static string Title(JObject m) => Str(m, "name") is { Length: > 0 } n ? n : Guid(m);
+    private static string Publisher(JObject m) => Str(m["author"], "name");
+    private static bool Verified(JObject m) => Bool(m["author"], "is_verified");
+    private static bool Featured(JObject m) => Bool(m["extends"], "featured");
+    private static string PageUrl(JObject m) => MonkeForge.AbsoluteUrl(Str(m, "url"));
+    private static string LogoUrl(JObject m) => MonkeForge.AbsoluteUrl(Str(m, "logo"));
+    private static JObject LatestRelease(JObject m) => m["latest_release"] as JObject;
+
+    private static string Version(JObject m)
     {
-        if (obj == null) return "";
-        foreach (string name in names)
-        {
-            JToken token = obj.GetValue(name, StringComparison.OrdinalIgnoreCase);
-            if (token != null && token.Type != JTokenType.Null && token.Type != JTokenType.Object && token.Type != JTokenType.Array)
-                return token.ToString();
-        }
-        return "";
+        string v = Str(LatestRelease(m), "version");
+        return v.Length > 0 ? v : Str(m, "current_version");
     }
 
-    private static bool? Verified(JObject obj)
+    private static DateTime Updated(JObject m) =>
+        DateTime.TryParse(Str(m, "updated_at"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out DateTime d) ? d : DateTime.MinValue;
+
+    private static string UpdatedText(JObject m)
     {
-        string text = Field(obj, "publisherVerified", "verifiedPublisher", "verified", "isVerified", "publisher_verified");
-        if (bool.TryParse(text, out bool result)) return result;
-        string status = Field(obj, "publisherStatus", "verificationStatus", "publisher_status");
-        if (status.Equals("verified", StringComparison.OrdinalIgnoreCase)) return true;
-        if (status.Equals("unverified", StringComparison.OrdinalIgnoreCase)) return false;
-        JToken publisher = obj?["publisher"];
-        if (publisher is JObject publisherObject)
-            return Verified(publisherObject);
-        return null;
+        DateTime d = Updated(m);
+        return d == DateTime.MinValue ? "" : d.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture);
     }
 
-    private static string Publisher(JObject obj)
+    /// <summary>First paragraph of the (Markdown) description, for the card.</summary>
+    private static string Summary(JObject m)
     {
-        JToken publisher = obj?["publisher"];
-        return publisher is JObject publisherObject
-            ? Field(publisherObject, "name", "displayName", "username", "id")
-            : Field(obj, "publisher", "publisherName", "author", "developer", "creator");
+        string d = Str(m, "description").Replace("\r", "");
+        int para = d.IndexOf("\n\n", StringComparison.Ordinal);
+        if (para > 0) d = d.Substring(0, para);
+        d = d.Replace('\n', ' ').Trim();
+        return d.Length > 220 ? d.Substring(0, 217) + "..." : d;
     }
 
-    private static string Id(JObject obj) => Field(obj, "id", "_id", "guid", "slug", "extensionId", "extension_id", "extensionID");
-    private static string Title(JObject obj) => Field(obj, "name", "title", "displayName") is string n && n.Length > 0 ? n : Id(obj);
-    private static string Version(JObject obj) => Field(obj, "version", "latestVersion", "latest_version", "currentVersion");
-    private static string Summary(JObject obj) => Field(obj, "summary", "shortDescription", "short_description", "tagline", "description");
-    private static string Updated(JObject obj) => Field(obj, "updatedAt", "updated_at", "updated", "updateDate", "update_date", "lastUpdated", "last_updated", "publishedAt", "published_at", "releaseDate");
-    private static string IconUrl(JObject obj)
+    /// <summary>Needs buying (or a supporter tier) before it can be downloaded.</summary>
+    private static bool Locked(JObject m) => (Long(m, "price_cents") > 0 || Bool(m, "gated")) && !Bool(m, "owned");
+
+    private static string PriceText(JObject m)
     {
-        string icon = Field(obj, "icon", "iconUrl", "icon_url", "logo", "logoUrl", "thumbnail");
-        if (!string.IsNullOrEmpty(icon)) return icon;
-        JToken token = obj?.GetValue("icon", StringComparison.OrdinalIgnoreCase);
-        return token is JObject iconObject ? Field(iconObject, "url", "src") : "";
+        long cents = Long(m, "price_cents");
+        if (cents <= 0) return Bool(m, "gated") ? "Supporters" : "Free";
+        string currency = Str(m, "currency").ToUpperInvariant();
+        return (cents / 100m).ToString("0.00", CultureInfo.InvariantCulture) + (currency.Length > 0 ? " " + currency : "");
     }
 
-    private static string DownloadUrl(JToken token)
+    /// <summary>The file to install from the latest release: a .mfextension / .dll, else a zip containing one.</summary>
+    private static JObject PickDownload(JObject m)
     {
-        if (token is JObject obj)
-        {
-            foreach (string name in new[] { "downloadUrl", "download_url", "downloadLink", "download_link", "download", "fileUrl", "file_url", "extensionUrl", "extension_url", "artifactUrl", "artifact_url" })
-            {
-                string value = Field(obj, name);
-                if (value.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return value;
-            }
-            foreach (JProperty property in obj.Properties())
-            {
-                string nested = DownloadUrl(property.Value);
-                if (!string.IsNullOrEmpty(nested)) return nested;
-            }
-        }
-        else if (token is JArray array)
-            foreach (JToken item in array)
-            {
-                string nested = DownloadUrl(item);
-                if (!string.IsNullOrEmpty(nested)) return nested;
-            }
-        return "";
+        if (LatestRelease(m)?["downloads"] is not JArray downloads) return null;
+        List<JObject> files = downloads.OfType<JObject>().Where(d => Str(d, "url").Length > 0).ToList();
+        return files.FirstOrDefault(d => Str(d, "filename").EndsWith(".mfextension", StringComparison.OrdinalIgnoreCase))
+            ?? files.FirstOrDefault(d => Str(d, "kind") == "dll")
+            ?? files.FirstOrDefault(d => Str(d, "kind") == "zip");
     }
 
-    private static bool TryDate(JObject obj, out DateTime date) => DateTime.TryParse(Updated(obj), out date);
-
-    private static IEnumerable<JObject> GalleryItems(JToken token)
-    {
-        if (token is JArray array)
-            return array.OfType<JObject>();
-        if (token is JObject obj)
-        {
-            foreach (string key in new[] { "extensions", "gallery", "items", "results", "data" })
-            {
-                JToken nested = obj.GetValue(key, StringComparison.OrdinalIgnoreCase);
-                if (nested is JArray list) return list.OfType<JObject>();
-                if (nested is JObject nestedObj && nestedObj != obj)
-                {
-                    IEnumerable<JObject> found = GalleryItems(nestedObj);
-                    if (found.Any()) return found;
-                }
-            }
-        }
-        return Enumerable.Empty<JObject>();
-    }
+    // =====================================================================
+    //  Loading
+    // =====================================================================
 
     private void FetchGallery()
     {
@@ -154,112 +136,119 @@ public class ExtensionMarketplace : IEditorWindow
         _loadingGallery = true;
         _error = "";
         _status = "Loading marketplace...";
-        UIManager.Instance.StartCoroutine(RequestJson(GalleryUrl, token =>
-        {
-            _loadingGallery = false;
-            _extensions.Clear();
-            _extensions.AddRange(GalleryItems(token));
-            _status = _extensions.Count == 0 ? "No extensions are published yet." : $"{_extensions.Count} extensions available";
-            if (_extensions.Count == 0 && token == null) _error = "The marketplace response could not be read.";
-        }, error => { _loadingGallery = false; _error = error; _status = "Could not load marketplace"; }));
+        UIManager.Instance.StartCoroutine(FetchAllPages(++_loadGeneration));
     }
 
-    private IEnumerator RequestJson(string url, Action<JToken> success, Action<string> failure)
+    /// <summary>The list is paged: fetch every page (up to a sane cap) so search and sorting cover everything.</summary>
+    private IEnumerator FetchAllPages(int generation)
     {
-        using (UnityWebRequest request = UnityWebRequest.Get(url))
+        var items = new List<JObject>();
+        long total = 0;
+        MonkeForge.Failure failure = null;
+        for (int page = 1; page <= MaxPages; page++)
         {
-            request.timeout = 20;
-            yield return request.SendWebRequest();
-            if (request.result != UnityWebRequest.Result.Success)
-            {
-                failure(request.responseCode == 404
-                    ? "Not found (404). This extension may have been removed from the marketplace."
-                    : request.error ?? "Request failed");
-                yield break;
-            }
-            try { success(JToken.Parse(request.downloadHandler.text)); }
-            catch (Exception ex) { failure($"Invalid marketplace response: {ex.Message}"); }
+            JToken json = null;
+            yield return MonkeForge.GetJson($"/mods/{MonkeForge.ModGuid}/extensions?page={page}&limit={PageSize}",
+                j => json = j, f => failure = f);
+            if (failure != null || json is not JObject body) break;
+
+            List<JObject> pageItems = (body["items"] as JArray)?.OfType<JObject>().ToList() ?? new List<JObject>();
+            items.AddRange(pageItems);
+            total = Long(body, "total");
+            if (pageItems.Count == 0 || items.Count >= total) break;
         }
-    }
+        if (generation != _loadGeneration) yield break;   // a newer refresh took over
 
-    private void Select(JObject item)
-    {
-        string requestId = Id(item);
-        _selectedId = requestId;
-        _imageIndex = 0;
-        _detailScroll = Vector2.zero;
-        if (_details.ContainsKey(requestId)) return;
-        _loadingDetail = true;
-        _loadingId = requestId;
-        string escaped = UnityWebRequest.EscapeURL(requestId);
-        UIManager.Instance.StartCoroutine(RequestJson(DetailUrl + escaped, token =>
+        _loadingGallery = false;
+        if (failure != null)
         {
-            _loadingDetail = false;
-            JObject detail = UnwrapObject(token);
-            if (detail == null) { _error = "Could not read extension details."; return; }
-            _details[requestId] = detail;
-            if (_pendingInstallId == requestId)
-            {
-                _pendingInstallId = "";
-                JObject listing = _extensions.FirstOrDefault(x => Id(x) == requestId) ?? detail;
-                Install(listing);
-            }
-        }, error => { _loadingDetail = false; _error = error; }));
-    }
-
-    private static JObject UnwrapObject(JToken token)
-    {
-        if (token is JObject obj)
-        {
-            foreach (string key in new[] { "extension", "data", "result" })
-                if (obj.GetValue(key, StringComparison.OrdinalIgnoreCase) is JObject nested) return nested;
-            return obj;
+            _error = "Couldn't load extensions from MonkeForge: " + failure.Message;
+            _status = "Could not load marketplace";
+            yield break;
         }
-        return null;
+        _extensions.Clear();
+        _extensions.AddRange(items.Where(m => Guid(m).Length > 0));
+        _status = _extensions.Count == 0
+            ? "No extensions are published yet."
+            : $"{_extensions.Count} extension{(_extensions.Count == 1 ? "" : "s")} on MonkeForge";
     }
 
     private IEnumerable<JObject> VisibleExtensions()
     {
         IEnumerable<JObject> items = _extensions;
-        if (_verifiedFilter.HasValue)
-            items = items.Where(item => Verified(item) == _verifiedFilter);
+        if (_filter == 1) items = items.Where(Featured);
+        else if (_filter == 2) items = items.Where(Verified);
         if (!string.IsNullOrWhiteSpace(_query))
-            items = items.Where(item => (Title(item) + " " + Publisher(item) + " " + Summary(item) + " " + Field(item, "category") + " " + Id(item))
+            items = items.Where(m => (Title(m) + " " + Publisher(m) + " " + Str(m, "description") + " " + Str(m, "category") + " " + Guid(m))
                 .IndexOf(_query, StringComparison.OrdinalIgnoreCase) >= 0);
-        return _oldestFirst
-            ? items.OrderBy(item => TryDate(item, out DateTime date) ? date : DateTime.MinValue).ToList()
-            : items.OrderByDescending(item => TryDate(item, out DateTime date) ? date : DateTime.MinValue).ToList();
+        return _sort switch
+        {
+            1 => items.OrderByDescending(m => Long(m, "downloads")).ToList(),
+            2 => items.OrderBy(Title, StringComparer.OrdinalIgnoreCase).ToList(),
+            _ => items.OrderByDescending(Featured).ThenByDescending(Updated).ToList(),
+        };
     }
+
+    // =====================================================================
+    //  Drawing
+    // =====================================================================
 
     public void OnDraw()
     {
         Rect body = new Rect(12, 34, Rect.width - 24, Rect.height - 44);
-        if (!string.IsNullOrEmpty(_selectedId)) DrawDetails(body);
+        if (!string.IsNullOrEmpty(_selectedGuid)) DrawDetails(body);
         else DrawGallery(body);
+    }
+
+    private void DrawAccount(Rect r)
+    {
+        if (MonkeForge.SigningIn)
+        {
+            GUI.Label(new Rect(r.x, r.y, r.width - 90, r.height), "Finish signing in in your browser...", Theme.MutedRight);
+            if (GUI.Button(new Rect(r.xMax - 84, r.y, 84, r.height), "Cancel")) MonkeForge.CancelSignIn();
+        }
+        else if (MonkeForge.SignedIn)
+        {
+            GUI.Label(new Rect(r.x, r.y, r.width - 90, r.height), "Signed in to MonkeForge", Theme.MutedRight);
+            if (GUI.Button(new Rect(r.xMax - 84, r.y, 84, r.height), "Sign out"))
+            {
+                MonkeForge.SignOut();
+                UIManager.Instance.Status = "Signed out of MonkeForge.";
+                FetchGallery();
+            }
+        }
+        else
+        {
+            GUI.Label(new Rect(r.x, r.y, r.width - 130, r.height), "Sign in for extensions you've bought", Theme.MutedRight);
+            if (GUI.Button(new Rect(r.xMax - 124, r.y, 124, r.height), "Sign in", Theme.AccentButton))
+                MonkeForge.SignIn(error =>
+                {
+                    UIManager.Instance.Status = error == null ? "Signed in to MonkeForge." : "Couldn't sign in to MonkeForge: " + error;
+                    if (error == null) FetchGallery();
+                });
+        }
     }
 
     private void DrawGallery(Rect body)
     {
         GUI.Label(new Rect(body.x, body.y, 220, 27), "Extension Marketplace", Theme.Title);
+        DrawAccount(new Rect(body.x + 230, body.y + 1, body.width - 230 - 94, 26));
         if (GUI.Button(new Rect(body.xMax - 86, body.y + 1, 86, 26), "Refresh")) FetchGallery();
 
-        _query = GUI.TextField(new Rect(body.x, body.y + 34, body.width * 0.42f, 30), _query);
-        GUI.Label(new Rect(body.x + 8, body.y + 34, body.width * 0.42f - 16, 30),
+        _query = GUI.TextField(new Rect(body.x, body.y + 34, body.width * 0.36f, 30), _query);
+        GUI.Label(new Rect(body.x + 8, body.y + 34, body.width * 0.36f - 16, 30),
             string.IsNullOrEmpty(_query) ? "Search extensions..." : "", Theme.Muted);
 
-        int verified = _verifiedFilter == true ? 1 : _verifiedFilter == false ? 2 : 0;
-        verified = Widgets.Segmented("market.verified", new Rect(body.x + body.width * 0.44f, body.y + 35, body.width * 0.34f, 28),
-            verified, new[] { "All publishers", "Verified", "Unverified" });
-        _verifiedFilter = verified == 1 ? true : verified == 2 ? false : (bool?)null;
-
-        _oldestFirst = Widgets.Segmented("market.date", new Rect(body.xMax - body.width * 0.18f, body.y + 35, body.width * 0.18f, 28),
-            _oldestFirst ? 1 : 0, new[] { "Updated", "Oldest" }) == 1;
+        _filter = Widgets.Segmented("market.filter", new Rect(body.x + body.width * 0.38f, body.y + 35, body.width * 0.32f, 28),
+            _filter, new[] { "All", "Featured", "Verified" });
+        _sort = Widgets.Segmented("market.sort", new Rect(body.xMax - body.width * 0.28f, body.y + 35, body.width * 0.28f, 28),
+            _sort, new[] { "Updated", "Popular", "Name" });
 
         float listY = body.y + 72;
         if (!string.IsNullOrEmpty(_error))
             GUI.Label(new Rect(body.x, listY, body.width, 38), _error, Theme.MutedWrap);
         else if (_loadingGallery)
-            GUI.Label(new Rect(body.x, listY, body.width, 30), "Connecting to extensions.monkeframes.com...", Theme.Muted);
+            GUI.Label(new Rect(body.x, listY, body.width, 30), "Connecting to monkeforge.org...", Theme.Muted);
 
         Rect view = new Rect(body.x, listY + 30, body.width, body.height - (listY - body.y) - 34);
         List<JObject> items = VisibleExtensions().ToList();
@@ -267,34 +256,44 @@ public class ExtensionMarketplace : IEditorWindow
         _scroll = GUI.BeginScrollView(view, _scroll, new Rect(0, 0, view.width - 16, contentH));
         for (int i = 0; i < items.Count; i++) DrawCard(items[i], new Rect(0, i * RowHeight, view.width - 20, RowHeight - 7));
         GUI.EndScrollView();
-        GUI.Label(new Rect(body.x, body.yMax - 24, body.width, 20), _status, Theme.MutedSmall);
+
+        GUI.Label(new Rect(body.x, body.yMax - 24, body.width - 170, 20), _status, Theme.MutedSmall);
+        if (GUI.Button(new Rect(body.xMax - 164, body.yMax - 25, 164, 22), "Publish on MonkeForge"))
+            Application.OpenURL(MonkeForge.ModPageUrl);
     }
 
     private void DrawCard(JObject item, Rect r)
     {
         Theme.Fill(r, Theme.Surface, 8);
         Theme.Fill(new Rect(r.x + 1, r.y + 1, r.width - 2, r.height - 2), Theme.Field, 7);
-        Rect icon = new Rect(r.x + 10, r.y + 12, 72, 72);
-        DrawImage(IconUrl(item), icon, "MF");
+        DrawImage(LogoUrl(item), new Rect(r.x + 10, r.y + 12, 72, 72), "MF");
 
         float textX = r.x + 94;
-        GUI.Label(new Rect(textX, r.y + 8, r.width - 250, 23), Title(item), Theme.Title);
+        GUI.Label(new Rect(textX, r.y + 8, r.width - 300, 23), Title(item), Theme.Title);
         string publisher = Publisher(item);
         GUI.Label(new Rect(textX, r.y + 31, r.width - 230, 20),
             string.IsNullOrEmpty(publisher) ? "Unknown publisher" : publisher, Theme.MutedSmall);
-        bool? verified = Verified(item);
-        Rect badge = new Rect(textX + Mathf.Min(170, (publisher.Length * 7) + 8), r.y + 32, verified == true ? 76 : 88, 18);
-        Theme.Fill(badge, verified == true ? Theme.Accent.WithAlpha(0.20f) : new Color(1, 1, 1, 0.06f), 8);
-        Theme.DrawText(badge, verified == true ? "✓ Verified" : "Unverified", Theme.LabelCenterSmall,
-            verified == true ? Theme.Accent : Theme.TextMuted);
 
-        GUI.Label(new Rect(textX, r.y + 52, r.width - 220, 19), $"Version {Version(item)}   ·   Updated {Updated(item)}", Theme.MutedSmall);
+        float badgeX = textX + Mathf.Min(170, (publisher.Length * 7) + 8);
+        badgeX = DrawBadge(badgeX, r.y + 32, Verified(item) ? "✓ Verified" : "Unverified", Verified(item));
+        if (Featured(item)) DrawBadge(badgeX, r.y + 32, "★ Featured", true);
+
+        string meta = $"Version {Version(item)}   ·   {PriceText(item)}";
+        if (UpdatedText(item).Length > 0) meta += $"   ·   Updated {UpdatedText(item)}";
+        GUI.Label(new Rect(textX, r.y + 52, r.width - 220, 19), meta, Theme.MutedSmall);
         GUI.Label(new Rect(textX, r.y + 73, r.width - 220, 30), Summary(item), Theme.MutedWrap);
 
-        string id = Id(item);
         float buttonsX = r.xMax - 190;
         if (GUI.Button(new Rect(buttonsX, r.y + 19, 88, 30), "Details")) Select(item);
         DrawInstallButton(item, new Rect(buttonsX + 94, r.y + 19, 88, 30));
+    }
+
+    private static float DrawBadge(float x, float y, string text, bool accent)
+    {
+        Rect badge = new Rect(x, y, Mathf.Max(76, text.Length * 7 + 12), 18);
+        Theme.Fill(badge, accent ? Theme.Accent.WithAlpha(0.20f) : new Color(1, 1, 1, 0.06f), 8);
+        Theme.DrawText(badge, text, Theme.LabelCenterSmall, accent ? Theme.Accent : Theme.TextMuted);
+        return badge.xMax + 6;
     }
 
     private void DrawInstallButton(JObject item, Rect rect)
@@ -307,30 +306,50 @@ public class ExtensionMarketplace : IEditorWindow
             GUI.enabled = enabled;
             return;
         }
-        string path = InstallPath(Id(item));
-        bool installed = File.Exists(path);
-        if (GUI.Button(rect, installed ? "Uninstall" : "Install", installed ? Theme.DangerButton : Theme.AccentButton))
+
+        string guid = Guid(item);
+        bool installed = File.Exists(InstallPath(guid));
+        bool update = installed && Installed.TryGetValue(guid, out InstalledEntry entry) && entry.Version != Version(item) && PickDownload(item) != null;
+
+        if (update)
         {
-            if (installed) Uninstall(item);
-            else Install(item);
+            // Update on the left half, uninstall on the right.
+            Rect left = new Rect(rect.x, rect.y, rect.width * 0.62f - 2, rect.height);
+            Rect right = new Rect(left.xMax + 4, rect.y, rect.xMax - left.xMax - 4, rect.height);
+            if (GUI.Button(left, "Update", Theme.AccentButton)) Install(item);
+            if (GUI.Button(right, "✕", Theme.DangerButton)) Uninstall(item);
+            return;
         }
+        if (installed)
+        {
+            if (GUI.Button(rect, "Uninstall", Theme.DangerButton)) Uninstall(item);
+            return;
+        }
+        if (Locked(item))
+        {
+            if (GUI.Button(rect, Long(item, "price_cents") > 0 ? "Buy" : "View")) Application.OpenURL(PageUrl(item));
+            return;
+        }
+        if (GUI.Button(rect, "Install", Theme.AccentButton)) Install(item);
+    }
+
+    private void Select(JObject item)
+    {
+        _selectedGuid = Guid(item);
+        _imageIndex = 0;
+        _detailScroll = Vector2.zero;
+        _error = "";
     }
 
     private void DrawDetails(Rect body)
     {
-        if (GUI.Button(new Rect(body.x, body.y, 86, 26), "‹ Gallery")) { _selectedId = ""; _error = ""; return; }
-        JObject item = _extensions.FirstOrDefault(x => Id(x) == _selectedId);
-        JObject detail = _details.TryGetValue(_selectedId, out JObject cached) ? cached : item;
-        if (detail == null) { GUI.Label(new Rect(body.x, body.y + 38, body.width, 26), "Extension is unavailable.", Theme.Muted); return; }
+        if (GUI.Button(new Rect(body.x, body.y, 86, 26), "‹ Gallery")) { _selectedGuid = ""; _error = ""; return; }
+        JObject item = _extensions.FirstOrDefault(x => Guid(x) == _selectedGuid);
+        if (item == null) { GUI.Label(new Rect(body.x, body.y + 38, body.width, 26), "Extension is unavailable.", Theme.Muted); return; }
 
-        string title = Title(detail);
-        GUI.Label(new Rect(body.x + 100, body.y, body.width - 200, 26), title, Theme.Title);
-        DrawInstallButton(item ?? detail, new Rect(body.xMax - 100, body.y, 100, 27));
-        if (_loadingDetail && _loadingId == _selectedId)
-        {
-            GUI.Label(new Rect(body.x, body.y + 42, body.width, 24), "Loading extension details...", Theme.Muted);
-            return;
-        }
+        GUI.Label(new Rect(body.x + 100, body.y, body.width - 320, 26), Title(item), Theme.Title);
+        if (GUI.Button(new Rect(body.xMax - 210, body.y, 104, 27), "MonkeForge ↗")) Application.OpenURL(PageUrl(item));
+        DrawInstallButton(item, new Rect(body.xMax - 100, body.y, 100, 27));
 
         float messageHeight = string.IsNullOrEmpty(_error) ? 0 : 30;
         if (messageHeight > 0)
@@ -338,7 +357,9 @@ public class ExtensionMarketplace : IEditorWindow
         Rect view = new Rect(body.x, body.y + 36 + messageHeight, body.width, body.height - 38 - messageHeight);
         _detailScroll = GUI.BeginScrollView(view, _detailScroll, new Rect(0, 0, view.width - 18, _detailContentHeight));
         float y = 4;
-        List<string> images = ImageUrls(detail);
+        float width = view.width - 44;
+
+        List<string> images = ImageUrls(item);
         if (images.Count > 0)
         {
             Rect hero = new Rect(4, y, view.width - 40, 230);
@@ -352,40 +373,51 @@ public class ExtensionMarketplace : IEditorWindow
             y += 240;
         }
 
-        string description = Field(detail, "fullDescription", "full_description", "longDescription", "long_description", "readme", "description", "summary");
-        GUI.Label(new Rect(5, y, view.width - 44, 20), "ABOUT", Theme.Header); y += 22;
-        GUI.Label(new Rect(5, y, view.width - 44, 130), description, Theme.MutedWrap);
-        y += Mathf.Max(120, Theme.MutedWrap.CalcHeight(new GUIContent(description), view.width - 44)) + 10;
+        string description = Str(item, "description");
+        GUI.Label(new Rect(5, y, width, 20), "ABOUT", Theme.Header); y += 22;
+        float descH = Mathf.Max(60, Theme.MutedWrap.CalcHeight(new GUIContent(description), width));
+        GUI.Label(new Rect(5, y, width, descH), description, Theme.MutedWrap);
+        y += descH + 10;
 
-        string categories = StringList(detail, "categories", "category", "tags");
-        if (!string.IsNullOrEmpty(categories))
+        JObject release = LatestRelease(item);
+        string notes = Str(release, "notes");
+        if (notes.Length > 0)
         {
-            GUI.Label(new Rect(5, y, 120, 20), "CATEGORIES", Theme.Header);
-            GUI.Label(new Rect(125, y, view.width - 164, 20), categories, Theme.Muted);
-            y += 27;
+            GUI.Label(new Rect(5, y, width, 20), $"WHAT'S NEW IN {Version(item)}", Theme.Header); y += 22;
+            float notesH = Mathf.Max(20, Theme.MutedWrap.CalcHeight(new GUIContent(notes), width));
+            GUI.Label(new Rect(5, y, width, notesH), notes, Theme.MutedWrap);
+            y += notesH + 10;
         }
 
-        GUI.Label(new Rect(5, y, view.width - 44, 20), "DETAILS", Theme.Header); y += 23;
-        string publisher = Publisher(detail);
-        DrawMetadata(ref y, view.width - 44, "Publisher", publisher);
-        DrawMetadata(ref y, view.width - 44, "Verified publisher", Verified(detail) == true ? "Yes" : "No");
-        DrawMetadata(ref y, view.width - 44, "Version", Version(detail));
-        DrawMetadata(ref y, view.width - 44, "Updated", Updated(detail));
-        DrawMetadata(ref y, view.width - 44, "Extension ID", _selectedId);
+        GUI.Label(new Rect(5, y, width, 20), "DETAILS", Theme.Header); y += 23;
+        DrawMetadata(ref y, width, "Publisher", Publisher(item) + (Verified(item) ? "  (verified)" : ""));
+        DrawMetadata(ref y, width, "Version", Version(item));
+        DrawMetadata(ref y, width, "Released", FormatDate(Str(release, "released_at")));
+        DrawMetadata(ref y, width, "Updated", UpdatedText(item));
+        DrawMetadata(ref y, width, "Price", PriceText(item) + (Bool(item, "owned") && Locked(item) == false && Long(item, "price_cents") > 0 ? "  (owned)" : ""));
+        DrawMetadata(ref y, width, "Category", Str(item, "category"));
+        DrawMetadata(ref y, width, "Downloads", Long(item, "downloads").ToString("N0", CultureInfo.InvariantCulture));
+        if (Bool(item["capabilities"], "internet"))
+            DrawMetadata(ref y, width, "Internet", "This extension uses the internet");
+        DrawMetadata(ref y, width, "Source", Str(item, "source_url"));
+        DrawMetadata(ref y, width, "Extension ID", Guid(item));
 
-        foreach (JProperty prop in detail.Properties())
-        {
-            if (new[] { "id", "_id", "guid", "slug", "name", "title", "displayName", "publisher", "publisherName", "author", "version", "latestVersion", "summary", "description", "fullDescription", "full_description", "longDescription", "long_description", "readme", "icon", "iconUrl", "icon_url", "logo", "logoUrl", "thumbnail", "screenshots", "images", "thumbnails", "categories", "category", "tags", "updatedAt", "updated_at", "updated", "updateDate", "update_date", "lastUpdated", "last_updated", "publishedAt", "published_at", "releaseDate", "publisherVerified", "verifiedPublisher", "verified", "isVerified", "downloadUrl", "download_url", "fileUrl", "file_url", "url" }.Contains(prop.Name, StringComparer.OrdinalIgnoreCase)) continue;
-            if (prop.Value is JObject || prop.Value is JArray)
-            {
-                DrawNestedMetadata(ref y, view.width - 44, prop.Name, prop.Value, 0);
-                continue;
-            }
-            DrawMetadata(ref y, view.width - 44, prop.Name, prop.Value.ToString());
-        }
+        JObject file = PickDownload(item);
+        if (file != null)
+            DrawMetadata(ref y, width, "File", $"{Str(file, "filename")}  ({FormatBytes(Long(file, "size"))})");
+        if (Installed.TryGetValue(Guid(item), out InstalledEntry entry) && File.Exists(InstallPath(Guid(item))))
+            DrawMetadata(ref y, width, "Installed", entry.Version);
+
         _detailContentHeight = Mathf.Max(view.height, y + 12);
         GUI.EndScrollView();
     }
+
+    private static string FormatDate(string iso) =>
+        DateTime.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out DateTime d)
+            ? d.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture) : "";
+
+    private static string FormatBytes(long bytes) =>
+        bytes >= 1 << 20 ? $"{bytes / 1048576f:0.0} MB" : bytes >= 1 << 10 ? $"{bytes / 1024f:0} KB" : $"{bytes} B";
 
     private static void DrawMetadata(ref float y, float width, string label, string value)
     {
@@ -395,51 +427,18 @@ public class ExtensionMarketplace : IEditorWindow
         y += 22;
     }
 
-    private static void DrawNestedMetadata(ref float y, float width, string label, JToken value, int depth)
-    {
-        if (depth >= 2) return;
-        if (value is JObject obj)
-        {
-            foreach (JProperty child in obj.Properties())
-            {
-                if (child.Value is JObject || child.Value is JArray)
-                    DrawNestedMetadata(ref y, width, label + "." + child.Name, child.Value, depth + 1);
-                else
-                    DrawMetadata(ref y, width, label + "." + child.Name, child.Value.ToString());
-            }
-        }
-        else if (value is JArray array)
-        {
-            string text = string.Join(", ", array.Where(item => item is not JObject && item is not JArray).Select(item => item.ToString()));
-            DrawMetadata(ref y, width, label, text);
-        }
-    }
-
-    private static string StringList(JObject obj, params string[] names)
-    {
-        foreach (string name in names)
-        {
-            JToken token = obj.GetValue(name, StringComparison.OrdinalIgnoreCase);
-            if (token is JArray array) return string.Join(", ", array.Select(x => x.ToString()));
-            if (token != null && token.Type == JTokenType.String) return token.ToString();
-        }
-        return "";
-    }
-
-    private static List<string> ImageUrls(JObject obj)
+    private static List<string> ImageUrls(JObject m)
     {
         var urls = new List<string>();
-        foreach (string name in new[] { "thumbnails", "screenshots", "images", "gallery" })
-        {
-            JToken token = obj.GetValue(name, StringComparison.OrdinalIgnoreCase);
-            if (token is JArray arr)
-                foreach (JToken entry in arr)
-                {
-                    string url = entry.Type == JTokenType.Object ? Field((JObject)entry, "url", "src", "image", "imageUrl", "image_url") : entry.ToString();
-                    if (url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) urls.Add(url);
-                }
-        }
-        if (urls.Count == 0 && IconUrl(obj).StartsWith("http", StringComparison.OrdinalIgnoreCase)) urls.Add(IconUrl(obj));
+        string banner = MonkeForge.AbsoluteUrl(Str(m, "banner"));
+        if (banner.Length > 0) urls.Add(banner);
+        if (m["screenshots"] is JArray shots)
+            foreach (JToken s in shots)
+            {
+                string url = MonkeForge.AbsoluteUrl(s.Type == JTokenType.Object ? Str(s, "url") : s.ToString());
+                if (url.Length > 0) urls.Add(url);
+            }
+        if (urls.Count == 0 && LogoUrl(m).Length > 0) urls.Add(LogoUrl(m));
         return urls.Distinct().ToList();
     }
 
@@ -447,13 +446,14 @@ public class ExtensionMarketplace : IEditorWindow
     {
         Theme.Fill(rect, Theme.Raised, 7);
         if (string.IsNullOrEmpty(url)) { Theme.DrawText(rect, placeholder, Theme.MutedCenter, Theme.TextMuted); return; }
-        if (_textures.TryGetValue(url, out Texture2D texture) && texture != null)
-            GUI.DrawTexture(rect, texture, ScaleMode.ScaleToFit, true);
-        else
+        if (_textures.TryGetValue(url, out Texture2D texture))
         {
-            Theme.DrawText(rect, "Loading image...", Theme.MutedCenter, Theme.TextMuted);
-            if (_textureLoads.Add(url)) UIManager.Instance.StartCoroutine(LoadImage(url));
+            if (texture != null) GUI.DrawTexture(rect, texture, ScaleMode.ScaleToFit, true);
+            else Theme.DrawText(rect, placeholder, Theme.MutedCenter, Theme.TextMuted);   // failed to load
+            return;
         }
+        Theme.DrawText(rect, "Loading image...", Theme.MutedCenter, Theme.TextMuted);
+        if (_textureLoads.Add(url)) UIManager.Instance.StartCoroutine(LoadImage(url));
     }
 
     private IEnumerator LoadImage(string url)
@@ -462,98 +462,191 @@ public class ExtensionMarketplace : IEditorWindow
         {
             request.timeout = 20;
             yield return request.SendWebRequest();
+            // MonkeForge serves WebP, which Unity can't decode: remember the failure instead of retrying forever.
+            Texture2D tex = null;
             if (request.result == UnityWebRequest.Result.Success)
-                _textures[url] = DownloadHandlerTexture.GetContent(request);
+            {
+                try { tex = DownloadHandlerTexture.GetContent(request); } catch { tex = null; }
+            }
+            _textures[url] = tex;
         }
         _textureLoads.Remove(url);
     }
 
-    private static string InstallPath(string id)
+    // =====================================================================
+    //  Install / update / uninstall
+    // =====================================================================
+
+    private static string ExtensionsFolder => Path.Combine(Constants.DataFolder, "extensions");
+
+    private static string InstallPath(string guid)
     {
-        string safe = string.Concat((id ?? "extension").Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
-        return Path.Combine(Constants.DataFolder, "extensions", safe + ".mfextension");
+        string safe = string.Concat((guid ?? "extension").Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+        return Path.Combine(ExtensionsFolder, safe + ".mfextension");
+    }
+
+    /// <summary>What was installed from MonkeForge (so updates can be offered). Lives next to the extensions.</summary>
+    private class InstalledEntry
+    {
+        public string Version;
+        public string Sha256;
+        public DateTime InstalledAt;
+    }
+
+    private static string ManifestPath => Path.Combine(ExtensionsFolder, "monkeforge-installed.json");
+    private static Dictionary<string, InstalledEntry> _installed;
+
+    private static Dictionary<string, InstalledEntry> Installed
+    {
+        get
+        {
+            if (_installed != null) return _installed;
+            try
+            {
+                _installed = File.Exists(ManifestPath)
+                    ? JsonConvert.DeserializeObject<Dictionary<string, InstalledEntry>>(File.ReadAllText(ManifestPath))
+                    : null;
+            }
+            catch (Exception ex) { Console.WriteLine($"[MonkeFrames::Marketplace] Couldn't read {ManifestPath}: {ex.Message}"); }
+            return _installed ??= new Dictionary<string, InstalledEntry>();
+        }
+    }
+
+    private static void SaveManifest()
+    {
+        try
+        {
+            Directory.CreateDirectory(ExtensionsFolder);
+            File.WriteAllText(ManifestPath, JsonConvert.SerializeObject(Installed, Formatting.Indented));
+        }
+        catch (Exception ex) { Console.WriteLine($"[MonkeFrames::Marketplace] Couldn't save {ManifestPath}: {ex.Message}"); }
     }
 
     private void Install(JObject item)
     {
         if (_busy) return;
-        JObject detail = _details.TryGetValue(Id(item), out JObject loaded) ? loaded : item;
-        string download = DownloadUrl(detail);
-        if (string.IsNullOrWhiteSpace(download))
+        JObject file = PickDownload(item);
+        if (file == null)
         {
-            string id = Id(item);
-            if (!_details.ContainsKey(id))
-            {
-                _pendingInstallId = id;
-                Select(item);
-                return;
-            }
-            _error = "This listing does not include an extension download URL.";
+            _error = "This extension's latest release has no file MonkeFrames can install.";
             return;
         }
         _busy = true;
-        UIManager.Instance.StartCoroutine(DownloadExtension(download, InstallPath(Id(item)), Title(detail)));
+        _error = "";
+        UIManager.Instance.StartCoroutine(DownloadExtension(item, file));
     }
 
-    private IEnumerator DownloadExtension(string url, string path, string extensionName)
+    private IEnumerator DownloadExtension(JObject item, JObject file)
     {
-        using (UnityWebRequest request = UnityWebRequest.Get(url))
+        string guid = Guid(item);
+        string name = Title(item);
+        byte[] bytes = null;
+        MonkeForge.Failure failure = null;
+        yield return MonkeForge.Download(Str(file, "url"), b => bytes = b, f => failure = f);
+
+        string error = null;
+        if (failure != null)
         {
-            request.timeout = 60;
-            yield return request.SendWebRequest();
-            if (request.result != UnityWebRequest.Result.Success)
-            {
-                _busy = false;
-                _error = "Download failed: " + request.error;
-                yield break;
-            }
-            byte[] bytes = request.downloadHandler.data;
-            if (bytes == null || bytes.Length == 0)
-            {
-                _busy = false;
-                _error = "The marketplace returned an empty extension file.";
-                yield break;
-            }
-            string stagedPath = path + ".download";
-            string installError = "";
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllBytes(stagedPath, bytes);
-                AssemblyName.GetAssemblyName(stagedPath);
-                File.Copy(stagedPath, path, true);
-                File.Delete(stagedPath);
-            }
-            catch (Exception ex)
-            {
-                try { if (File.Exists(stagedPath)) File.Delete(stagedPath); } catch { }
-                installError = ex.Message;
-            }
-            if (!string.IsNullOrEmpty(installError))
-            {
-                _busy = false;
-                _error = "The downloaded file is not a valid MonkeFrames extension: " + installError;
-                yield break;
-            }
+            error = "Download failed: " + failure.Message;
+            if (failure.Status == 402) Application.OpenURL(PageUrl(item));
+            else if (failure.Status == 401 && !MonkeForge.SignedIn) error += " Sign in (top right) and try again.";
         }
+        else
+            error = InstallBytes(guid, Version(item), file, bytes);
+
         _busy = false;
+        if (error != null)
+        {
+            _error = error;
+            yield break;
+        }
+
         _error = "";
         UIManager.Instance.ReloadExtensions();
-        UIManager.Instance.Status = $"Installed {extensionName}";
-        FetchGallery();
+        UIManager.Instance.Status = $"Installed {name} {Version(item)}";
+    }
+
+    /// <summary>Checks and installs a downloaded release file. Returns null, or why it couldn't be installed.</summary>
+    private static string InstallBytes(string guid, string version, JObject file, byte[] bytes)
+    {
+        if (bytes == null || bytes.Length == 0)
+            return "MonkeForge returned an empty file.";
+
+        // The download must be exactly the file the listing describes.
+        string expected = Str(file, "sha256");
+        string actual = MonkeForge.Hex(MonkeForge.Sha256(bytes));
+        if (expected.Length > 0 && !string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+            return "The downloaded file doesn't match MonkeForge's checksum, so it wasn't installed. Try again.";
+
+        if (Str(file, "kind") == "zip" && !Str(file, "filename").EndsWith(".mfextension", StringComparison.OrdinalIgnoreCase))
+        {
+            bytes = ExtractFromZip(bytes, out string zipError);
+            if (bytes == null) return zipError;
+        }
+
+        string path = InstallPath(guid);
+        string staged = path + ".download";
+        try
+        {
+            Directory.CreateDirectory(ExtensionsFolder);
+            File.WriteAllBytes(staged, bytes);
+            AssemblyName.GetAssemblyName(staged);   // must be a .NET assembly
+            File.Copy(staged, path, true);
+            File.Delete(staged);
+        }
+        catch (Exception ex)
+        {
+            try { if (File.Exists(staged)) File.Delete(staged); } catch { }
+            return "The downloaded file is not a valid MonkeFrames extension: " + ex.Message;
+        }
+
+        Installed[guid] = new InstalledEntry { Version = version, Sha256 = actual, InstalledAt = DateTime.UtcNow };
+        SaveManifest();
+        return null;
+    }
+
+    /// <summary>The extension inside a zip release: its .mfextension, or its only .dll.</summary>
+    private static byte[] ExtractFromZip(byte[] zip, out string error)
+    {
+        error = null;
+        try
+        {
+            using var archive = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read);
+            List<ZipArchiveEntry> candidates = archive.Entries.Where(e => e.Name.EndsWith(".mfextension", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (candidates.Count == 0)
+                candidates = archive.Entries.Where(e => e.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (candidates.Count != 1)
+            {
+                error = candidates.Count == 0
+                    ? "The release zip has no .mfextension file in it."
+                    : "The release zip has more than one possible extension file in it.";
+                return null;
+            }
+            // Only the entry's bytes are used (never its path), so a crafted zip can't write outside the folder.
+            using Stream s = candidates[0].Open();
+            using var ms = new MemoryStream();
+            s.CopyTo(ms);
+            return ms.ToArray();
+        }
+        catch (Exception ex)
+        {
+            error = "The release zip couldn't be read: " + ex.Message;
+            return null;
+        }
     }
 
     private void Uninstall(JObject item)
     {
         if (_busy) return;
-        string path = InstallPath(Id(item));
+        string guid = Guid(item);
+        string path = InstallPath(guid);
         if (!File.Exists(path)) { _error = "This extension was not installed through the marketplace."; return; }
         try { File.Delete(path); }
         catch (Exception ex) { _error = "Could not uninstall extension: " + ex.Message; return; }
 
+        if (Installed.Remove(guid)) SaveManifest();
         UIManager.Instance.ReloadExtensions();
         _error = "";
         UIManager.Instance.Status = $"Uninstalled {Title(item)}";
-        FetchGallery();
     }
 }

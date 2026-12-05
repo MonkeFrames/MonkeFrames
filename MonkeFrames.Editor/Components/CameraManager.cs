@@ -543,7 +543,8 @@ public class CameraManager : MonoBehaviour
         {
             yield return waitFrame;
 
-            if (playbackPosition >= playbackEnding - 1)
+            // Every compiled frame (including the last one) is shown / captured before this ends.
+            if (playbackPosition >= playbackEnding)
             {
                 Blur.Set(false, 0f);
                 PhotorealLink.KeyframeHour = -1f;
@@ -671,7 +672,10 @@ public class CameraManager : MonoBehaviour
                 playbackAccumulator += Time.unscaledDeltaTime * KeyframeManager.Instance.Project.FPS;
                 int step = Mathf.FloorToInt(playbackAccumulator);
                 playbackAccumulator -= step;
-                playbackPosition = Mathf.Min(playbackPosition + step, playbackEnding - 1);
+                // The last frame has been shown: finish. Otherwise never skip past the last frame.
+                playbackPosition = playbackPosition >= playbackEnding - 1
+                    ? playbackEnding
+                    : Mathf.Min(playbackPosition + step, playbackEnding - 1);
             }
         }
     }
