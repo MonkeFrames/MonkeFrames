@@ -42,33 +42,7 @@ public class ObjectManagerWindow : IEditorWindow
 
         if (GUI.Button(new Rect(w - 214, y - 2, 94, 26), "+ Add", Theme.AccentButton))
         {
-            string file = Win32Utilities.OpenFile("Select obj file", "Object files\0*.obj", SystemUtilities.GetFolder(System.Environment.SpecialFolder.MyDocuments));
-
-            if (string.IsNullOrEmpty(file))
-                return;
-
-            om.EnsureDirectoryExists();
-
-            var objectPath = Path.Combine(ObjectManager.ObjectsFolder, Path.GetFileName(file));
-            File.Copy(file, objectPath);
-
-            var texResult = ObjectManager.Instance.TryLoadObjectTexture(objectPath);
-            bool didGetTexture = texResult.Item1;
-            if (!didGetTexture)
-            {
-                string texFile = Win32Utilities.OpenFile("Select object texture file", "Unity texture file\0*png;*.jpg;*.jpeg\0All files\0*.*");
-                didGetTexture = !string.IsNullOrEmpty(file);
-
-                if (didGetTexture)
-                    File.Copy(texFile, Path.Combine(ObjectManager.ObjectsFolder, Path.GetFileNameWithoutExtension(file) + Path.GetExtension(texFile)));
-            }
-
-            om.SyncWithProject();
-
-            if (didGetTexture)
-                UIManager.Instance.Status = $"Added {Path.GetFileName(file)} to objects";
-            else
-                UIManager.Instance.Status = $"Added {Path.GetFileName(file)} to objects (no texture found)";
+            FileDialogs.OpenFile("Select obj file", "Object files\0*.obj", SystemUtilities.GetFolder(System.Environment.SpecialFolder.MyDocuments), AddObject);
         }
         y += 28f;
 
@@ -242,5 +216,32 @@ public class ObjectManagerWindow : IEditorWindow
         // ---- Footer Note ----
         string footerText = "Shortcut: Press L while an object is selected to snap it to your camera position.";
         GUI.Label(new Rect(16, Rect.height - 30, w - 32, 22), footerText, Theme.MutedSmall);
+    }
+
+    private static void AddObject(string file)
+    {
+        ObjectManager om = ObjectManager.Instance;
+        om.EnsureDirectoryExists();
+
+        var objectPath = Path.Combine(ObjectManager.ObjectsFolder, Path.GetFileName(file));
+        File.Copy(file, objectPath);
+
+        if (om.TryLoadObjectTexture(objectPath).Item1)
+        {
+            om.SyncWithProject();
+            UIManager.Instance.Status = $"Added {Path.GetFileName(file)} to objects";
+            return;
+        }
+
+        om.SyncWithProject();
+        UIManager.Instance.Status = $"Added {Path.GetFileName(file)} to objects (no texture found)";
+
+        // No texture next to it: ask for one (cancelling keeps the object without one).
+        FileDialogs.OpenFile("Select object texture file", "Unity texture file\0*.png;*.jpg;*.jpeg\0All files\0*.*", Path.GetDirectoryName(file), texFile =>
+        {
+            File.Copy(texFile, Path.Combine(ObjectManager.ObjectsFolder, Path.GetFileNameWithoutExtension(file) + Path.GetExtension(texFile)));
+            om.SyncWithProject();
+            UIManager.Instance.Status = $"Added {Path.GetFileName(file)} to objects";
+        });
     }
 }

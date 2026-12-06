@@ -27,6 +27,12 @@ public static class SaveUtilities
 
     public static void Save()
     {
-        Win32Utilities.SaveFile("Save project", KeyframeManager.Instance.Project.ToJson(), "frames", "MonkeFrames project\0*.frames", ProjectDirectory);
+        string name = HEncodeUtilities.SafeFileName(KeyframeManager.Instance.Project.Name) + ".frames";
+        FileDialogs.SaveFile("Save project", name, "frames", "MonkeFrames project\0*.frames", ProjectDirectory, path =>
+        {
+            File.WriteAllText(path, KeyframeManager.Instance.Project.ToJson());
+            System.Console.WriteLine($"Wrote to {path}");
+            UIManager.Instance.Status = "Saved " + Path.GetFileName(path);
+        });
     }
 }

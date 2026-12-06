@@ -1,3 +1,4 @@
+using MonkeFrames.Editor.Utilities;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -290,11 +291,7 @@ public class MocapWindow : IEditorWindow
             try
             {
                 mm.EnsureDirectories();
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = MocapManager.RecordingsFolder,
-                    UseShellExecute = true
-                });
+                FileDialogs.OpenFolder(MocapManager.RecordingsFolder);
             }
             catch (Exception ex)
             {
@@ -342,16 +339,7 @@ public class MocapWindow : IEditorWindow
 
                 if (GUI.Button(new Rect(row.xMax - 70, row.y + 4, 64, 24), "Locate"))
                 {
-                    try
-                    {
-                        Process.Start(new ProcessStartInfo
-                        {
-                            FileName = "explorer.exe",
-                            Arguments = $"/select,\"{fi.FullName}\"",
-                            UseShellExecute = true
-                        });
-                    }
-                    catch { }
+                    FileDialogs.ShowFile(fi.FullName);
                 }
             }
         }

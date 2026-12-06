@@ -21,14 +21,15 @@ public class ExtensionsMenu : IEditorMenu
     [EditorMenuItem("Install", Separator = true)]
     public void InstallButton()
     {
-        string filePath = Win32Utilities.OpenFile(
+        FileDialogs.OpenFile(
             "Select extension file",
             "MonkeFrames extension (*.mfextension)\0*.mfextension\0All Files\0*.*",
-            SystemUtilities.GetFolder(System.Environment.SpecialFolder.UserProfile));
+            SystemUtilities.GetFolder(System.Environment.SpecialFolder.UserProfile),
+            Install);
+    }
 
-        if (string.IsNullOrEmpty(filePath))
-            return;
-
+    private static void Install(string filePath)
+    {
         string extensionPath = Path.Combine(ExtensionsFolder, Path.GetFileName(filePath));
         try
         {
@@ -55,14 +56,15 @@ public class ExtensionsMenu : IEditorMenu
     [EditorMenuItem("Uninstall")]
     public void UninstallButton()
     {
-        string filePath = Win32Utilities.OpenFile(
+        FileDialogs.OpenFile(
             "Select extension file",
             "MonkeFrames extension (*.mfextension)\0*.mfextension\0All Files\0*.*",
-            ExtensionsFolder);
+            ExtensionsFolder,
+            Uninstall);
+    }
 
-        if (string.IsNullOrEmpty(filePath))
-            return;
-
+    private static void Uninstall(string filePath)
+    {
         // The dialog can browse anywhere: only ever delete files that are actually installed extensions.
         if (!SamePath(Path.GetDirectoryName(filePath), ExtensionsFolder))
         {
@@ -90,6 +92,6 @@ public class ExtensionsMenu : IEditorMenu
     [EditorMenuItem("Open Extensions Folder", Separator = true)]
     public void OpenExtensionsFolderButton()
     {
-        Process.Start("explorer.exe", $"\"{Path.Combine(Constants.DataFolder, "extensions")}\"");
+        FileDialogs.OpenFolder(ExtensionsFolder);
     }
 }

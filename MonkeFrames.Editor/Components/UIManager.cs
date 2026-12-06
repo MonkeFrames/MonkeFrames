@@ -233,6 +233,8 @@ public class UIManager : MonoBehaviour
     {
         float dt = Time.unscaledDeltaTime;
 
+        FileDialogs.Poll();
+
         foreach (IEditorWindowManager window in Windows)
             window.Tick(dt);
 

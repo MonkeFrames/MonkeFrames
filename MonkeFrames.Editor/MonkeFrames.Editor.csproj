@@ -66,6 +66,9 @@
       <EmbeddedResource Include="Resources/MFCameraNew.png">
         <LogicalName>spectatorCamTex</LogicalName>
       </EmbeddedResource>
+      <EmbeddedResource Include="Resources/linux-desktop.py">
+        <LogicalName>linuxDesktopHelper</LogicalName>
+      </EmbeddedResource>
     </ItemGroup>
 
     <ItemGroup>
@@ -120,29 +123,11 @@
         <Reference Include="endel.nativewebsocket">
           <HintPath>$(GameAssemblyPath)\endel.nativewebsocket.dll</HintPath>
         </Reference>
-        <Reference Include="Fusion.Common">
-          <HintPath>$(GameAssemblyPath)\Fusion.Common.dll</HintPath>
-        </Reference>
-        <Reference Include="Fusion.Log"> 
-          <HintPath>$(GameAssemblyPath)\Fusion.Log.dll</HintPath>
-        </Reference>
-        <Reference Include="Fusion.Realtime">
-          <HintPath>$(GameAssemblyPath)\Fusion.Realtime.dll</HintPath>
-        </Reference>
-        <Reference Include="Fusion.Sockets">
-          <HintPath>$(GameAssemblyPath)\Fusion.Sockets.dll</HintPath>
-        </Reference>
-        <Reference Include="Fusion.Unity">
-          <HintPath>$(GameAssemblyPath)\Fusion.Unity.dll</HintPath>
-        </Reference>
         <Reference Include="geometry3Sharp">
           <HintPath>$(GameAssemblyPath)\geometry3Sharp.dll</HintPath>
         </Reference>
         <Reference Include="GT_CustomMapSupportRuntime">
           <HintPath>$(GameAssemblyPath)\GT_CustomMapSupportRuntime.dll</HintPath>
-        </Reference>
-        <Reference Include="Fusion.Runtime">
-            <HintPath>$(GameAssemblyPath)\Fusion.Runtime.dll</HintPath>
         </Reference>
         <Reference Include="KID">
           <HintPath>$(GameAssemblyPath)\KID.dll</HintPath>
@@ -222,9 +207,6 @@
         <Reference Include="meta.xr.mrutilitykit">
           <HintPath>$(GameAssemblyPath)\meta.xr.mrutilitykit.dll</HintPath>
         </Reference>
-        <Reference Include="Meta.XR.MultiplayerBlocks.Fusion">
-          <HintPath>$(GameAssemblyPath)\Meta.XR.MultiplayerBlocks.Fusion.dll</HintPath>
-        </Reference>
         <Reference Include="Meta.XR.MultiplayerBlocks.Shared">
           <HintPath>$(GameAssemblyPath)\Meta.XR.MultiplayerBlocks.Shared.dll</HintPath>
         </Reference>
@@ -245,9 +227,6 @@
         </Reference>
         <Reference Include="mscorlib">
           <HintPath>$(GameAssemblyPath)\mscorlib.dll</HintPath>
-        </Reference>
-        <Reference Include="NanoSockets">
-          <HintPath>$(GameAssemblyPath)\NanoSockets.dll</HintPath>
         </Reference>
         <Reference Include="NativeGallery">
           <HintPath>$(GameAssemblyPath)\NativeGallery.dll</HintPath>
@@ -311,9 +290,6 @@
         </Reference>
         <Reference Include="PhotonVoice.API">
           <HintPath>$(GameAssemblyPath)\PhotonVoice.API.dll</HintPath>
-        </Reference>
-        <Reference Include="PhotonVoice.Fusion">
-          <HintPath>$(GameAssemblyPath)\PhotonVoice.Fusion.dll</HintPath>
         </Reference>
         <Reference Include="PhotonVoice.PUN">
           <HintPath>$(GameAssemblyPath)\PhotonVoice.PUN.dll</HintPath>

@@ -16,7 +16,7 @@ public static class HEncodeUtilities
     /// <summary>
     /// The real ffmpeg.exe: next to the mod, in its "ffmpeg" folder, or anywhere on the PATH. A file that isn't
     /// the program (e.g. the 134-byte Git LFS pointer that a GitHub "Download ZIP" gives you instead of the real
-    /// 100 MB file) is skipped. null + a reason when there's none.
+    /// program) is skipped. null + a reason when there's none.
     /// </summary>
     public static string FindFfmpeg(out string problem)
     {
@@ -44,7 +44,7 @@ public static class HEncodeUtilities
         }
 
         problem = placeholder
-            ? "ffmpeg.exe in the MonkeFrames folder is only a small placeholder file, not the real program. Put the real ffmpeg.exe (about 100 MB) in BepInEx\\plugins\\MonkeFrames."
+            ? "ffmpeg.exe in the MonkeFrames folder is only a small placeholder file, not the real program. Put the real ffmpeg.exe (several MB) in BepInEx\\plugins\\MonkeFrames."
             : "ffmpeg.exe wasn't found. Put it in BepInEx\\plugins\\MonkeFrames.";
         return null;
     }

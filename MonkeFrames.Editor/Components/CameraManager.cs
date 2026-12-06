@@ -500,6 +500,25 @@ public class CameraManager : MonoBehaviour
     /// <summary>Stops a failed export cleanly: playback ends, the encoder is closed, and the reason is shown.</summary>
     private void AbortExport(string reason)
     {
+        EndExport();
+        UIManager.Instance.Status = "Export failed: " + reason;
+        Console.WriteLine($"[MonkeFrames::Export] Failed: {reason}");
+    }
+
+    /// <summary>The user stopped an export part-way (Space / Esc): everything is shut down and the unfinished video removed.</summary>
+    public void CancelExport()
+    {
+        if (!doRecording) return;
+        EndExport();
+        try { if (!string.IsNullOrEmpty(exportMp4) && File.Exists(exportMp4)) File.Delete(exportMp4); }
+        catch (Exception ex) { Console.WriteLine($"[MonkeFrames::Export] Could not remove the unfinished video: {ex.Message}"); }
+        UIManager.Instance.Status = "Export cancelled.";
+        Console.WriteLine("[MonkeFrames::Export] Cancelled by the user.");
+    }
+
+    /// <summary>Ends playback and closes the encoder without finishing the video.</summary>
+    private void EndExport()
+    {
         Blur.Set(false, 0f);
         PhotorealLink.KeyframeHour = -1f;
         InPlayback = false;
@@ -509,15 +528,13 @@ public class CameraManager : MonoBehaviour
         playbackPosition = 0;
         try { frameStream?.Close(); } catch { }
         frameStream = null;
-        try { if (ffmpegProcess != null && !ffmpegProcess.HasExited) ffmpegProcess.Kill(); } catch { }
+        try { if (ffmpegProcess != null && !ffmpegProcess.HasExited) { ffmpegProcess.Kill(); ffmpegProcess.WaitForExit(3000); } } catch { }
         try { ffmpegProcess?.Dispose(); } catch { }
         ffmpegProcess = null;
         if (renderTexture != null) { renderTexture.Release(); Destroy(renderTexture); renderTexture = null; }
         exportFinishing = false;
         CleanupExportAudio();
         SaveFfmpegLog();
-        UIManager.Instance.Status = "Export failed: " + reason;
-        Console.WriteLine($"[MonkeFrames::Export] Failed: {reason}");
         StopCoroutine("PlaybackCoroutine");
     }
 
@@ -597,7 +614,7 @@ public class CameraManager : MonoBehaviour
                     UIManager.Instance.Status = "Export failed" + (why.Length > 0 ? ": " + why : "") + " (details in exports\\ffmpeg-log.txt)";
                     yield break;
                 }
-                try { Process.Start("explorer.exe", $"/select,\"{exportMp4}\""); } catch { }
+                FileDialogs.ShowFile(exportMp4);
                 UIManager.Instance.Status = $"Exported {exportMp4}";
                 yield break;
             }
@@ -831,6 +848,13 @@ public class CameraManager : MonoBehaviour
 
     public void StopPlayback()
     {
+        // Stopping during an export would leave ffmpeg running and the export stuck: cancel it properly.
+        if (doRecording)
+        {
+            CancelExport();
+            return;
+        }
+
         Blur.Set(false, 0f);
         PhotorealLink.KeyframeHour = -1f;
         InPlayback = false;

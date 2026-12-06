@@ -16,11 +16,11 @@ public class FileMenu : IEditorMenu
     [EditorMenuItem("Open", Shortcut = "^O")]
     public void OpenProject()
     {
-        string path = Win32Utilities.OpenFile("Select your project", "MonkeFrames project\0*.frames", SaveUtilities.ProjectDirectory);
+        FileDialogs.OpenFile("Select your project", "MonkeFrames project\0*.frames", SaveUtilities.ProjectDirectory, LoadProject);
+    }
 
-        if (string.IsNullOrEmpty(path))
-            return;
-
+    private static void LoadProject(string path)
+    {
         string projectContent = File.ReadAllText(path);
 
         if (!SaveUtilities.IsValidJson(projectContent))

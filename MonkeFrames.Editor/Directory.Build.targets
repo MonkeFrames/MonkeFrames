@@ -2,25 +2,42 @@
 <Project>
 	<!--
 		After a build:
-		  1. Copies the two MonkeFrames DLLs to Build\latest (and zips them as Build\latest\MonkeFrames.zip)
-		  2. Installs them into Gorilla Tag's BepInEx\plugins\MonkeFrames folder.
+		  1. Copies the MonkeFrames DLLs and LICENSE.txt, ffmpeg.exe (with its GPL license) and the README to Build\latest.
+		  2. Packages the same files as Build\latest\MonkeFrames.zip, laid out as BepInEx\plugins\MonkeFrames\...
+		     so the zip can be extracted straight into the Gorilla Tag folder (this is also what installer.bat expects).
+		  3. Installs them into Gorilla Tag's BepInEx\plugins\MonkeFrames folder (local builds only).
 
-		ffmpeg.exe is deliberately NOT copied: the copy in Build\Dependencies can be a Git LFS
-		placeholder, and copying it would overwrite a working ffmpeg.exe and break MP4 export.
+		ffmpeg.exe in Build\Dependencies is a Git LFS file: without Git LFS it is only a small placeholder.
+		CI replaces it with a fresh build from Build\Dependencies\ffmpeg\build-ffmpeg.sh before building.
 	-->
 	<Target Name="CopyFilesToBuild" AfterTargets="Build">
+		<PropertyGroup>
+			<MonkeFramesLatestDir>$(SolutionDir)Build\latest\</MonkeFramesLatestDir>
+			<MonkeFramesPackageDir>$(MSBuildProjectDirectory)\$(BaseIntermediateOutputPath)package\</MonkeFramesPackageDir>
+			<MonkeFramesPackagePluginDir>$(MonkeFramesPackageDir)BepInEx\plugins\MonkeFrames\</MonkeFramesPackagePluginDir>
+			<MonkeFramesZip>$(MonkeFramesLatestDir)MonkeFrames.zip</MonkeFramesZip>
+		</PropertyGroup>
+
+		<!-- PackageName: the file's name in the plugin folder -->
 		<ItemGroup>
-			<MonkeFramesDlls Include="$(OutputPath)\MonkeFrames.Compiler.dll" />
-			<MonkeFramesDlls Include="$(OutputPath)\MonkeFrames.Editor.dll" />
-			<MonkeFramesDlls Include="$(OutputPath)\MonkeFrames.Extensions.dll" />
-			<MonkeFramesDlls Include="$(DependenciesPath)\ffmpeg\ffmpeg.exe" />
-			<MonkeFramesDlls Include="$(DependenciesPath)\Misc\README.txt" />
+			<MonkeFramesFiles Include="$(OutputPath)\MonkeFrames.Compiler.dll" PackageName="MonkeFrames.Compiler.dll" />
+			<MonkeFramesFiles Include="$(OutputPath)\MonkeFrames.Editor.dll" PackageName="MonkeFrames.Editor.dll" />
+			<MonkeFramesFiles Include="$(OutputPath)\MonkeFrames.Extensions.dll" PackageName="MonkeFrames.Extensions.dll" />
+			<MonkeFramesFiles Include="$(DependenciesPath)\ffmpeg\ffmpeg.exe" PackageName="ffmpeg.exe" />
+			<MonkeFramesFiles Include="$(DependenciesPath)\ffmpeg\LICENSE" PackageName="ffmpeg-LICENSE.txt" />
+			<MonkeFramesFiles Include="$(DependenciesPath)\Misc\README.txt" PackageName="README.txt" />
+			<MonkeFramesFiles Include="$(MSBuildThisFileDirectory)..\LICENSE.txt" PackageName="LICENSE.txt" />
 		</ItemGroup>
 
-		<Copy SourceFiles="@(MonkeFramesDlls)" DestinationFolder="$(SolutionDir)Build\latest"/>
-		<Message Text="Copied assemblies to build folder -> Build\latest" Importance="high"/>
+		<Copy SourceFiles="@(MonkeFramesFiles)" DestinationFiles="@(MonkeFramesFiles->'$(MonkeFramesLatestDir)%(PackageName)')" />
+		<Message Text="Copied assemblies to build folder -> Build\latest" Importance="high" />
 
-		<Copy SourceFiles="@(MonkeFramesDlls)" DestinationFolder="$(GamePath)\BepInEx\plugins\MonkeFrames\" Condition="'$(CI)'!='TRUE'"/>
-		<Message Text="MonkeFrames installed to $(GamePath)\BepInEx\plugins\MonkeFrames" Importance="high"/>
+		<RemoveDir Directories="$(MonkeFramesPackageDir)" />
+		<Copy SourceFiles="@(MonkeFramesFiles)" DestinationFiles="@(MonkeFramesFiles->'$(MonkeFramesPackagePluginDir)%(PackageName)')" />
+		<ZipDirectory SourceDirectory="$(MonkeFramesPackageDir)" DestinationFile="$(MonkeFramesZip)" Overwrite="true" />
+		<Message Text="Packaged MonkeFrames -> Build\latest\MonkeFrames.zip" Importance="high" />
+
+		<Copy SourceFiles="@(MonkeFramesFiles)" DestinationFiles="@(MonkeFramesFiles->'$(GamePath)\BepInEx\plugins\MonkeFrames\%(PackageName)')" Condition="'$(CI)'!='TRUE'" />
+		<Message Text="MonkeFrames installed to $(GamePath)\BepInEx\plugins\MonkeFrames" Importance="high" Condition="'$(CI)'!='TRUE'" />
 	</Target>
 </Project>

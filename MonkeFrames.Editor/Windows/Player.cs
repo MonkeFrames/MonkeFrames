@@ -118,12 +118,11 @@ public class Player : IEditorWindow
 
         if (GUI.Button(new Rect(325, ay, 76, 26), "Browse..."))
         {
-            string chosen = Win32Utilities.OpenFile("Select audio file", "Audio Files (*.mp3;*.wav;*.ogg)\0*.mp3;*.wav;*.ogg\0All Files\0*.*\0\0", SaveUtilities.ProjectDirectory);
-            if (!string.IsNullOrEmpty(chosen))
+            FileDialogs.OpenFile("Select audio file", "Audio Files (*.mp3;*.wav;*.ogg)\0*.mp3;*.wav;*.ogg\0All Files\0*.*\0\0", SaveUtilities.ProjectDirectory, chosen =>
             {
                 Project.AudioPath = chosen;
                 LoadAudio(chosen);
-            }
+            });
         }
 
         if (hasAudio)

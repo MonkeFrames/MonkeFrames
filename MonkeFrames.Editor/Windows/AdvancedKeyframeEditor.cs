@@ -88,7 +88,6 @@ public class AdvancedKeyframeEditor : IEditorWindow
     private DragKind _drag;
     private Vector2 _dragStart;
     private bool _dragMoved;
-    private int _dragControl;
     private float[] _dragStarts;
     private HashSet<int> _dragMoving;
     private float _dragKeyTime;

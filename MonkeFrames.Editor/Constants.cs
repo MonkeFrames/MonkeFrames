@@ -35,7 +35,9 @@ public static class Constants
 
     public static void Init()
     {
-        DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "MonkeFrames");
+        // On Linux (Wine / Proton) this is the real Documents folder, not the prefix's C:\users\steamuser one.
+        DataFolder = Path.Combine(SystemUtilities.GetFolder(Environment.SpecialFolder.MyDocuments), "MonkeFrames");
+        Console.WriteLine($"[MonkeFrames::Initialize] Data folder: {DataFolder}");
 
         string[] folders = ["projects", "exports", "replays", "mocap", "objects", "extensions"];
         foreach (string folder in folders)

@@ -1018,12 +1018,7 @@ public class ReplayManager : MonoBehaviour
 
     public void OpenFolder()
     {
-        try
-        {
-            Directory.CreateDirectory(Folder);
-            System.Diagnostics.Process.Start("explorer.exe", $"\"{Folder}\"");
-        }
-        catch { }
+        Utilities.FileDialogs.OpenFolder(Folder);
     }
 
     /// <summary>Close the current replay and remove its gorillas.</summary>

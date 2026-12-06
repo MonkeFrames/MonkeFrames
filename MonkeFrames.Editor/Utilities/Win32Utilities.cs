@@ -46,7 +46,8 @@ public class Win32Utilities
     private const int OFN_OVERWRITEPROMPT = 0x00000002;
     private const int OFN_PATHMUSTEXIST = 0x00000800;
 
-    public static string SaveFile(string title, string content, string extension, string filter, string initialDir = @"C:\")
+    /// <summary>Win32 save dialog (asks before overwriting). The chosen path, or null; nothing is written.</summary>
+    public static string SaveFilePath(string title, string extension, string filter, string initialDir = @"C:\")
     {
         OpenFileName ofn = new OpenFileName();
 
@@ -66,13 +67,7 @@ public class Win32Utilities
         ofn.flags = 0x00080000 | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 
         // A save dialog (not an open dialog), so it says "Save" and asks before overwriting a file.
-        if (!GetSaveFileName(ofn))
-            return null;
-
-        string chosenFilePath = ofn.file;
-        File.WriteAllText(chosenFilePath, content);
-        Console.WriteLine($"Wrote to {chosenFilePath}");
-        return chosenFilePath;
+        return GetSaveFileName(ofn) ? ofn.file : null;
     }
 
     public static void ShowMessageDialog(string title, string content)

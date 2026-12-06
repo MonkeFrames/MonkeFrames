@@ -32,8 +32,23 @@ public static class SystemUtilities
         return final;
     }
 
+    /// <summary>
+    /// A special folder. Under Wine / Proton, Documents and the user's home are the real Linux ones (the prefix
+    /// has its own, separate C:\users\steamuser folders).
+    /// </summary>
     public static string GetFolder(Environment.SpecialFolder folder)
     {
+        if (LinuxDesktop.IsWine)
+        {
+            string real = folder switch
+            {
+                Environment.SpecialFolder.MyDocuments => LinuxDesktop.DocumentsFolder,
+                Environment.SpecialFolder.UserProfile => LinuxDesktop.HomeFolder,
+                _ => null,
+            };
+            if (!string.IsNullOrEmpty(real))
+                return real;
+        }
         return Environment.GetFolderPath(folder);
     }
 }
