@@ -17,5 +17,5 @@ FirstPersonModeHandler / CameraHandler: the camera rides inside the watched gori
 0.15 m up, with the head's rotation and turn-only smoothing, and their hat and face cosmetics are
 hidden. MonkeFrames hides them from its own camera only (VR is unchanged).
 
-Because this build contains GPL-2.0 code, anyone you give it to must also be able to get its
-full source under the GPL-2.0 (see LICENSE-GPL-2.0.txt). For your own use nothing changes.
+MonkeFrames is licensed under the GNU General Public License v3 (see LICENSE.txt). The original
+CastingShouldBeFree license text is kept in LICENSE-GPL-2.0.txt.

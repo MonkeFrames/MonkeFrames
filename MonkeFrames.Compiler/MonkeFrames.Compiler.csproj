@@ -15,7 +15,7 @@
       <Description>Create, edit, and export keyframe based camera movement in Gorilla Tag</Description>
       
       <PackageReadmeFile>README.md</PackageReadmeFile>
-      <PackageLicenseExpression>MIT</PackageLicenseExpression>
+      <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     </PropertyGroup>
 
     <ItemGroup>
