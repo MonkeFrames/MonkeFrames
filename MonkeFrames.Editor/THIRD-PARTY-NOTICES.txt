@@ -1,0 +1,21 @@
+MonkeFrames - third-party notices
+=================================
+
+Acknowledgement: Pokruk's Camera Mod (github.com/Pokruk/CameraMod)
+
+The first person camera options (angle clamping, head-space offset, head cosmetics
+hiding, clamp guide, saved first person settings) follow the features of Pokruk's
+Camera Mod. They were written for MonkeFrames from scratch; no code from that
+project is included.
+
+-------------------------------------------------------------------------------
+First person camera: CastingShouldBeFree by HanSolo1000Falcon
+(hansolo1000falcon.castingshouldbefree), GNU General Public License v2.0
+
+The "Casting style" first person (Other Cameras > First Person) follows CastingShouldBeFree's
+FirstPersonModeHandler / CameraHandler: the camera rides inside the watched gorilla's head mesh,
+0.15 m up, with the head's rotation and turn-only smoothing, and their hat and face cosmetics are
+hidden. MonkeFrames hides them from its own camera only (VR is unchanged).
+
+MonkeFrames is licensed under the GNU General Public License v3 (see LICENSE.txt). The original
+CastingShouldBeFree license text is kept in LICENSE-GPL-2.0.txt.
