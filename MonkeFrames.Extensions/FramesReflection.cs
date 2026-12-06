@@ -37,27 +37,15 @@ public static class FramesReflection
     /// <returns>A list of tuples (T1, T2) for each type and attribute.</returns>
     public static List<(T1, T2)> GetInstancesOfTypeWithAttribute<T1, T2>(Assembly assembly) where T1 : Attribute
     {
-        Type[] allTypes;
-        try { allTypes = assembly.GetTypes(); }
-        catch (ReflectionTypeLoadException ex) { allTypes = ex.Types.Where(t => t != null).ToArray(); }
-
-        var types = allTypes
+        var types = assembly.GetTypes()
             .Where(type => typeof(T2).IsAssignableFrom(type) && type.GetCustomAttributes<T1>(true).Any()
-                        && !type.IsInterface && !type.IsAbstract);
+                        && !type.IsInterface);
 
         var typeInstances = new List<(T1, T2)>();
 
         foreach (var type in types)
         {
-            object created;
-            try { created = Activator.CreateInstance(type); }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Couldn't create {type.FullName}: {ex.InnerException ?? ex}");
-                continue;
-            }
-
-            if (created is not T2 typeInstance)
+            if (Activator.CreateInstance(type) is not T2 typeInstance)
                 continue;
 
             T1 attribute = typeInstance.GetType().GetCustomAttribute<T1>();

@@ -5,55 +5,17 @@ on:
   workflow_dispatch:
 
 jobs:
-  ffmpeg:
-    # Builds the minimal ffmpeg.exe from Build/Dependencies/ffmpeg/build-ffmpeg.sh.
-    # Cached by the script's hash, so it only rebuilds when the script changes.
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Restore ffmpeg Cache
-        id: cache
-        uses: actions/cache@v4
-        with:
-          path: ffmpeg-out
-          key: ffmpeg-${{ hashFiles('Build/Dependencies/ffmpeg/build-ffmpeg.sh') }}
-
-      - name: Install Build Tools
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential mingw-w64 nasm pkg-config cmake curl git xz-utils
-          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
-          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
-
-      - name: Build ffmpeg
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: Build/Dependencies/ffmpeg/build-ffmpeg.sh ffmpeg-out
-
-      - name: Upload ffmpeg
-        uses: actions/upload-artifact@v4
-        with:
-          name: ffmpeg
-          path: ffmpeg-out
-
   build:
-    needs: ffmpeg
     runs-on: windows-latest
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-
-      - name: Download ffmpeg
-        uses: actions/download-artifact@v4
         with:
-          name: ffmpeg
-          path: Build/Dependencies/ffmpeg
+          lfs: true
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
-
+  
       - name: Setup NuGet
         uses: NuGet/setup-nuget@v1
 
@@ -68,3 +30,18 @@ jobs:
         with:
           name: build-artifacts
           path: ./Build/latest
+
+      - name: Zip files using 7-Zip
+        if: github.ref == 'refs/heads/dev'
+        run: 7z a -r MonkeFrames.zip ./Build/latest
+
+      - name: Publish to MonkeForge dev channel
+        if: github.ref == 'refs/heads/dev'
+        uses: sirkingbinx/monkeforge-ci@1.0.0
+        with:
+          api-key: ${{ secrets.MONKEFORGE_API_KEY }}
+          mod-id: com.monkeframes.monkeframes
+          version: 0.0.0-dev.${{ github.run_number }}
+          channel: dev
+          files: MonkeFrames.zip
+          notes: "Automated dev build from ${{ github.sha }}"

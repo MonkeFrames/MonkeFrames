@@ -143,31 +143,10 @@ public class MocapMetadata
     public string CoordinateSystem { get; set; } = "Unity_LeftHanded_YUp";
 }
 
-public class MocapTrack
-{
-    [JsonProperty("playerId")]
-    public string PlayerId { get; set; } = "";
-
-    [JsonProperty("playerName")]
-    public string PlayerName { get; set; } = "Gorilla";
-
-    [JsonProperty("playerColorHex")]
-    public string PlayerColorHex { get; set; } = "#FFFFFF";
-
-    [JsonProperty("isLocal")]
-    public bool IsLocal { get; set; }
-
-    [JsonProperty("frameCount")]
-    public int FrameCount { get; set; }
-
-    [JsonProperty("frames")]
-    public List<MocapFrame> Frames { get; set; } = new();
-}
-
 public class MocapRecording
 {
     public const string CurrentFormat = "MonkeFrames Mocap";
-    public const int CurrentFormatVersion = 2;
+    public const int CurrentFormatVersion = 1;
     public const string FileExtension = ".mfmc";
 
     [JsonProperty("format")]
@@ -191,50 +170,8 @@ public class MocapRecording
     [JsonProperty("frames")]
     public List<MocapFrame> Frames { get; set; } = new();
 
-    [JsonProperty("tracks")]
-    public List<MocapTrack> Tracks { get; set; } = new();
-
-    public void PrepareForSave()
-    {
-        if (Tracks != null && Tracks.Count > 0)
-        {
-            var primaryTrack = Tracks.Find(t => t.IsLocal) ?? Tracks[0];
-            Frames = primaryTrack.Frames;
-            FrameCount = 0;
-            foreach (var t in Tracks)
-            {
-                t.FrameCount = t.Frames.Count;
-                if (t.FrameCount > FrameCount)
-                    FrameCount = t.FrameCount;
-            }
-            if (Metadata != null)
-            {
-                Metadata.PlayerName = primaryTrack.PlayerName;
-                Metadata.PlayerColorHex = primaryTrack.PlayerColorHex;
-            }
-        }
-        else if (Frames != null && Frames.Count > 0)
-        {
-            Tracks = new List<MocapTrack>
-            {
-                new MocapTrack
-                {
-                    PlayerId = "local",
-                    PlayerName = Metadata?.PlayerName ?? "Gorilla",
-                    PlayerColorHex = Metadata?.PlayerColorHex ?? "#FFFFFF",
-                    IsLocal = true,
-                    FrameCount = Frames.Count,
-                    Frames = Frames
-                }
-            };
-            FrameCount = Frames.Count;
-        }
-    }
-
     public void SaveToFile(string filePath)
     {
-        PrepareForSave();
-
         string directory = Path.GetDirectoryName(filePath);
         if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
             Directory.CreateDirectory(directory);
@@ -271,28 +208,6 @@ public class MocapRecording
 
         if (recording.FormatVersion > CurrentFormatVersion)
             throw new InvalidDataException($"Mocap file version {recording.FormatVersion} is newer than supported version {CurrentFormatVersion}.");
-
-        if ((recording.Tracks == null || recording.Tracks.Count == 0) && recording.Frames != null && recording.Frames.Count > 0)
-        {
-            recording.Tracks = new List<MocapTrack>
-            {
-                new MocapTrack
-                {
-                    PlayerId = "local",
-                    PlayerName = recording.Metadata?.PlayerName ?? "Gorilla",
-                    PlayerColorHex = recording.Metadata?.PlayerColorHex ?? "#FFFFFF",
-                    IsLocal = true,
-                    FrameCount = recording.Frames.Count,
-                    Frames = recording.Frames
-                }
-            };
-        }
-        else if ((recording.Frames == null || recording.Frames.Count == 0) && recording.Tracks != null && recording.Tracks.Count > 0)
-        {
-            var primaryTrack = recording.Tracks.Find(t => t.IsLocal) ?? recording.Tracks[0];
-            recording.Frames = primaryTrack.Frames;
-            recording.FrameCount = primaryTrack.Frames.Count;
-        }
 
         return recording;
     }

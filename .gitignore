@@ -419,19 +419,7 @@ FodyWeavers.xsd
 Build/latest/ffmpeg.exe
 Build/latest/MonkeFrames.zip
 Build/latest/README.txt
-Build/latest/ffmpeg-LICENSE.txt
-Build/latest/LICENSE.txt
 
 !/MonkeFrames.Editor/Resources/MFCamera.obj
 Libs/
 .DS_Store
-Directory.Build.props
-# MonkeFrames' own data folder (on Linux it's ~/Documents/MonkeFrames, which can be this checkout)
-/projects/
-/exports/
-/replays/
-/mocap/
-/objects/
-/extensions/
-/config.json
-/monkeforge-session.bin

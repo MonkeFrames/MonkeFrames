@@ -15,10 +15,6 @@ public class IEditorWindowManager
     public const float TransitionTime = 0.24f;
 
     public IEditorWindow Window;
-
-    /// <summary>The extension window this manages (null for MonkeFrames' own windows, which have <see cref="Window"/>).</summary>
-    public MonkeFrames.Extensions.FramesWindow Source;
-    private bool _sourceShowing;
     public Rect WindowPosition;
     public int WindowID;
 
@@ -29,9 +25,6 @@ public class IEditorWindowManager
 
     public bool Visible = false;
     public bool LastVisible = false;
-
-    /// <summary>A window can ask to be resized from inside its OnDraw (applied after the window is drawn).</summary>
-    public Vector2? RequestedSize;
 
     /// <summary>Linear 0..1 open progress. Eased when drawn.</summary>
     public float Progress;
@@ -51,15 +44,6 @@ public class IEditorWindowManager
         OnDraw = window.OnDraw;
     }
 
-    public IEditorWindowManager(MonkeFrames.Extensions.FramesWindow source)
-        : this(source.Name, source.Size, () => source.OnOpen?.Invoke(), () => source.OnClose?.Invoke(), () => source.OnDraw?.Invoke())
-    {
-        // Call through the window so an extension can swap OnDraw/OnOpen/OnClose after creating it.
-        Source = source;
-        _sourceShowing = source.Showing;
-        Visible = source.Showing;
-    }
-
     public IEditorWindowManager(string name, System.Numerics.Vector2 size, Action onOpen, Action onClose, Action onDraw)
     {
         WindowPosition = new Rect(10, 10, size.X, size.Y);
@@ -77,20 +61,12 @@ public class IEditorWindowManager
     /// <summary>Advance the open/close transition. Called once per frame from UIManager.Update.</summary>
     public void Tick(float dt)
     {
-        // An extension called Show() / Hide() on its window.
-        if (Source != null && Source.Showing != _sourceShowing)
-        {
-            _sourceShowing = Source.Showing;
-            Visible = _sourceShowing;
-        }
-
         float target = Visible ? 1f : 0f;
         Progress = Mathf.MoveTowards(Progress, target, dt * Anim.Speed / TransitionTime);
     }
 
     /// <summary>Eased visibility used for alpha.</summary>
-    private float Alpha => (Visible ? Anim.OutCubic(Progress) : Anim.InCubic(Progress) * 0.85f + Progress * 0.15f)
-        * (UIManager.Instance != null ? UIManager.Instance.UIAlpha : 1f);
+    private float Alpha => Visible ? Anim.OutCubic(Progress) : Anim.InCubic(Progress) * 0.85f + Progress * 0.15f;
 
     /// <summary>Eased scale: pops in with a little overshoot, shrinks slightly when closing.</summary>
     private float Scale => Visible
@@ -118,7 +94,7 @@ public class IEditorWindowManager
 
         // Title bar
         GUI.DrawTexture(new Rect(10, 7, 16, 16), UIManager.Instance.Icon);
-        Theme.DrawText(new Rect(32, 5, w - 70, 20), Name, Theme.Title, focused ? Theme.Text : Theme.TextMuted);
+        Theme.DrawText(new Rect(32, 5, w - 70, 20), Window.Name, Theme.Title, focused ? Theme.Text : Theme.TextMuted);
 
         // Accent line grows out from the centre as the window opens
         float line = Anim.OutCubic(Progress);
@@ -146,7 +122,7 @@ public class IEditorWindowManager
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Error drawing window \"{Name}\" ({WindowID}): {ex.Message}");
+            Console.WriteLine($"Error drawing window \"{Window.Name}\" ({WindowID}): {ex.Message}");
         }
 
         GUI.DragWindow(new Rect(0, 0, w - 32, Theme.TitleHeight));
@@ -157,31 +133,18 @@ public class IEditorWindowManager
         // Fire open/close callbacks *before* drawing so OnDraw never runs un-initialised.
         if (Visible != LastVisible)
         {
-            // Keep the extension's FramesWindow.Showing in step (e.g. the user closed it with ×).
-            if (Source != null && Source.Showing != Visible)
-            {
-                if (Visible) Source.Show(); else Source.Hide();
-                _sourceShowing = Visible;
-            }
-
-            LastVisible = Visible;
-
-            // A throwing callback must not break drawing of every other window (or retry every frame).
-            try
-            {
-                if (Visible) OnOpen?.Invoke();
-                else OnClose?.Invoke();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error {(Visible ? "opening" : "closing")} window \"{Name}\": {ex}");
-            }
-
             if (Visible)
             {
+                OnOpen();
                 UIManager.Instance.FocusedWindow = WindowID;
                 GUI.BringWindowToFront(WindowID);
             }
+            else
+            {
+                OnClose();
+            }
+
+            LastVisible = Visible;
         }
 
         if (!Visible && Progress <= 0f)
@@ -211,11 +174,6 @@ public class IEditorWindowManager
         // Only accept drag results once the window is settled (the draw rect is offset while animating).
         if (!animating && Visible)
             WindowPosition = result;
-        if (RequestedSize.HasValue)
-        {
-            WindowPosition.size = RequestedSize.Value;
-            RequestedSize = null;
-        }
 
         GUI.matrix = prevMatrix;
         GUI.color = prevColor;

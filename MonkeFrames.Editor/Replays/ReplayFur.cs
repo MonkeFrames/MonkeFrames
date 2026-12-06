@@ -6,281 +6,243 @@ using UnityEngine.Rendering;
 
 namespace MonkeFrames.Editor.Replays;
 
-/// <summary>
-/// The gorilla's fur: the body's materials (with the per-renderer colours / textures Gorilla Tag sets) and the
-/// skeleton they're skinned to, saved as JSON in each track and put back on the replay gorilla when it loads.
-/// Without this a loaded replay gorilla gets the body of whoever is watching, only tinted. (From MonkeFrames 2.1.)
-/// </summary>
+// Only plain data goes into the file: Unity instance IDs do not survive a restart.
 internal static class ReplayFur
 {
     internal sealed class Appearance
     {
         public int Version;
-        public string Mesh;
-        public string RootBone;
-        public int VertexCount;
-        public int SubMeshCount;
+        public string Mesh, RootBone;
+        public int VertexCount, SubMeshCount;
         public string[] Bones;
         public float[][] BindPoses;
         public Dictionary<string, float[]> BoneScales;
         public MaterialData[] Materials;
     }
-
     internal sealed class MaterialData
     {
-        public string Name;
-        public string Shader;
+        public string Name, Shader;
         public int RenderQueue;
         public string[] Keywords;
         public List<Property> Properties = new();
     }
-
     internal sealed class Property
     {
-        public string Name;
-        public string Texture;
+        public string Name, Texture;
         public int Type;
         public int Integer;
         public int Dimension;
-        public int Width;
-        public int Height;
+        public int Width, Height;
         public float[] Values;
     }
 
-    /// <summary>The live gorilla's fur as JSON ("" if it has no body).</summary>
     public static string Capture(VRRig rig)
     {
-        try
+        if (rig == null || rig.mainSkin == null) return "";
+        var renderer = rig.mainSkin;
+        Material[] materials = renderer.sharedMaterials;
+        var appearance = new Appearance { Version = 2, Mesh = renderer.sharedMesh != null ? renderer.sharedMesh.name : "", Materials = new MaterialData[materials.Length] };
+        CaptureSkeleton(appearance, renderer, rig.transform);
+        var block = new MaterialPropertyBlock();
+        for (int i = 0; i < materials.Length; i++)
         {
-            if (rig == null || rig.mainSkin == null) return "";
-            SkinnedMeshRenderer skin = rig.mainSkin;
-            Material[] mats = (Material[])skin.sharedMaterials.Clone();
-            // tagged / infected right now: save the normal fur, not the lava look (that's in the material timeline)
-            try
+            Material material = materials[i];
+            if (material == null || material.shader == null) continue;
+            var data = new MaterialData { Name = material.name, Shader = material.shader.name, RenderQueue = material.renderQueue, Keywords = material.shaderKeywords };
+            renderer.GetPropertyBlock(block, i);
+            // The renderer-wide block is used when there is no slot-specific block.
+            if (block.isEmpty) renderer.GetPropertyBlock(block);
+            for (int p = 0; p < material.shader.GetPropertyCount(); p++)
             {
-                if (rig.setMatIndex != 0 && rig.materialsToChangeTo != null && rig.materialsToChangeTo.Length > 0
-                    && rig.materialsToChangeTo[0] != null && mats.Length > 0)
-                    mats[0] = rig.materialsToChangeTo[0];
-            }
-            catch { }
-            var a = new Appearance
-            {
-                Version = 2,
-                Mesh = skin.sharedMesh != null ? skin.sharedMesh.name : "",
-                Materials = new MaterialData[mats.Length],
-            };
-            CaptureSkeleton(a, skin, rig.transform);
-
-            var block = new MaterialPropertyBlock();
-            for (int i = 0; i < mats.Length; i++)
-            {
-                Material m = mats[i];
-                if (m == null || m.shader == null) continue;
-                var data = new MaterialData { Name = m.name, Shader = m.shader.name, RenderQueue = m.renderQueue, Keywords = m.shaderKeywords };
-                skin.GetPropertyBlock(block, i);
-                if (block.isEmpty) skin.GetPropertyBlock(block);
-                for (int p = 0; p < m.shader.GetPropertyCount(); p++)
+                string name = material.shader.GetPropertyName(p);
+                ShaderPropertyType type = material.shader.GetPropertyType(p);
+                var property = new Property { Name = name, Type = (int)type };
+                bool overridden = block.HasProperty(Shader.PropertyToID(name));
+                switch (type)
                 {
-                    string name = m.shader.GetPropertyName(p);
-                    ShaderPropertyType type = m.shader.GetPropertyType(p);
-                    var prop = new Property { Name = name, Type = (int)type };
-                    bool fromBlock = block.HasProperty(Shader.PropertyToID(name));
-                    switch (type)
-                    {
-                        case ShaderPropertyType.Color:
-                        {
-                            Color c = fromBlock ? block.GetColor(name) : m.GetColor(name);
-                            prop.Values = new[] { c.r, c.g, c.b, c.a };
-                            break;
-                        }
-                        case ShaderPropertyType.Vector:
-                        {
-                            Vector4 v = fromBlock ? block.GetVector(name) : m.GetVector(name);
-                            prop.Values = new[] { v.x, v.y, v.z, v.w };
-                            break;
-                        }
-                        case ShaderPropertyType.Float:
-                        case ShaderPropertyType.Range:
-                            prop.Values = new[] { fromBlock ? block.GetFloat(name) : m.GetFloat(name) };
-                            break;
-                        case ShaderPropertyType.Int:
-                            prop.Integer = fromBlock ? block.GetInteger(name) : m.GetInteger(name);
-                            prop.Values = Array.Empty<float>();
-                            break;
-                        case ShaderPropertyType.Texture:
-                        {
-                            Texture t = fromBlock ? block.GetTexture(name) : m.GetTexture(name);
-                            TextureDimension dim = m.shader.GetPropertyTextureDimension(p);
-                            if (t != null && t.dimension != dim) continue;
-                            prop.Dimension = (int)dim;
-                            prop.Texture = t != null ? t.name : "";
-                            prop.Width = t != null ? t.width : 0;
-                            prop.Height = t != null ? t.height : 0;
-                            Vector2 scale = m.GetTextureScale(name), offset = m.GetTextureOffset(name);
-                            prop.Values = new[] { scale.x, scale.y, offset.x, offset.y };
-                            break;
-                        }
-                        default:
-                            continue;
-                    }
-                    data.Properties.Add(prop);
+                    case ShaderPropertyType.Color:
+                        Color color = overridden ? block.GetColor(name) : material.GetColor(name);
+                        property.Values = new[] { color.r, color.g, color.b, color.a }; break;
+                    case ShaderPropertyType.Vector:
+                        Vector4 vector = overridden ? block.GetVector(name) : material.GetVector(name);
+                        property.Values = new[] { vector.x, vector.y, vector.z, vector.w }; break;
+                    case ShaderPropertyType.Float:
+                    case ShaderPropertyType.Range:
+                        property.Values = new[] { overridden ? block.GetFloat(name) : material.GetFloat(name) }; break;
+                    case ShaderPropertyType.Int:
+                        property.Integer = overridden ? block.GetInteger(name) : material.GetInteger(name);
+                        property.Values = Array.Empty<float>(); break;
+                    case ShaderPropertyType.Texture:
+                        Texture texture = overridden ? block.GetTexture(name) : material.GetTexture(name);
+                        TextureDimension dimension = material.shader.GetPropertyTextureDimension(p);
+                        // Shader defaults can expose a 2D placeholder for an unbound array.
+                        // Do not serialize it as if it were a valid atlas assignment.
+                        if (texture != null && texture.dimension != dimension) continue;
+                        property.Dimension = (int)dimension;
+                        property.Texture = texture != null ? texture.name : "";
+                        property.Width = texture != null ? texture.width : 0;
+                        property.Height = texture != null ? texture.height : 0;
+                        Vector2 scale = material.GetTextureScale(name), offset = material.GetTextureOffset(name);
+                        property.Values = new[] { scale.x, scale.y, offset.x, offset.y }; break;
+                    default: continue;
                 }
-                a.Materials[i] = data;
+                data.Properties.Add(property);
             }
-            return JsonConvert.SerializeObject(a);
+            appearance.Materials[i] = data;
         }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[MonkeFrames::Replay] Fur couldn't be recorded: {ex.Message}");
-            return "";
-        }
+        return JsonConvert.SerializeObject(appearance);
     }
 
-    /// <summary>Put the recorded fur back on a replay gorilla's body.</summary>
     public static void Apply(ReplayTrack track, ReplayPuppet puppet)
     {
-        try
+        if (string.IsNullOrEmpty(track.FurAppearance) || puppet?.BuildCtx == null) return;
+        if (!puppet.BuildCtx.Nodes.TryGetValue(track.MainSkinPath, out Transform node)) return;
+        var renderer = node.GetComponent<SkinnedMeshRenderer>();
+        if (renderer == null) return;
+        var appearance = JsonConvert.DeserializeObject<Appearance>(track.FurAppearance);
+        if (appearance?.Materials == null) return;
+        Material[] templates = Resources.FindObjectsOfTypeAll<Material>();
+        Texture[] textures = Resources.FindObjectsOfTypeAll<Texture>();
+        Material[] previous = renderer.sharedMaterials;
+        var materials = new Material[appearance.Materials.Length];
+        for (int i = 0; i < materials.Length; i++)
         {
-            if (track == null || string.IsNullOrEmpty(track.FurAppearance) || puppet?.BuildCtx == null) return;
-            if (string.IsNullOrEmpty(track.MainSkinPath) || !puppet.BuildCtx.Nodes.TryGetValue(track.MainSkinPath, out Transform node) || node == null) return;
-            SkinnedMeshRenderer skin = node.GetComponent<SkinnedMeshRenderer>();
-            if (skin == null) return;
-            Appearance a = JsonConvert.DeserializeObject<Appearance>(track.FurAppearance);
-            if (a?.Materials == null) return;
-
-            Material[] allMats = Resources.FindObjectsOfTypeAll<Material>();
-            Texture[] allTex = Resources.FindObjectsOfTypeAll<Texture>();
-            Material[] current = skin.sharedMaterials;
-            var result = new Material[a.Materials.Length];
-            for (int i = 0; i < result.Length; i++)
+            var data = appearance.Materials[i];
+            if (data == null) continue;
+            Material template = Array.Find(templates, m => m != null && Clean(m.name) == Clean(data.Name) && m.shader != null && m.shader.name == data.Shader);
+            Shader shader = Shader.Find(data.Shader);
+            if (template == null && shader == null && i < previous.Length) template = previous[i];
+            if (template == null && shader == null) continue;
+            Material material = template != null ? new Material(template) : new Material(shader);
+            puppet.Owned.Add(material);
+            material.name = data.Name; material.renderQueue = data.RenderQueue;
+            material.shaderKeywords = data.Keywords ?? Array.Empty<string>();
+            foreach (Property property in data.Properties ?? new List<Property>())
             {
-                MaterialData data = a.Materials[i];
-                if (data == null) { result[i] = i < current.Length ? current[i] : null; continue; }
-                Material template = Array.Find(allMats, m => m != null && Clean(m.name) == Clean(data.Name) && m.shader != null && m.shader.name == data.Shader);
-                Shader shader = Shader.Find(data.Shader);
-                if (template == null && shader == null && i < current.Length) template = current[i];
-                if (template == null && shader == null) continue;
-
-                Material mat = template != null ? new Material(template) : new Material(shader);
-                puppet.Owned.Add(mat);
-                mat.name = data.Name;
-                mat.renderQueue = data.RenderQueue;
-                mat.shaderKeywords = data.Keywords ?? Array.Empty<string>();
-                foreach (Property prop in data.Properties ?? new List<Property>())
+                if (property == null || property.Values == null) continue;
+                int propertyIndex = material.shader.FindPropertyIndex(property.Name);
+                if (propertyIndex < 0) continue;
+                ShaderPropertyType actualType = material.shader.GetPropertyType(propertyIndex);
+                ShaderPropertyType savedType = (ShaderPropertyType)property.Type;
+                bool floating = actualType is ShaderPropertyType.Float or ShaderPropertyType.Range;
+                if (actualType != savedType && !(floating && savedType is ShaderPropertyType.Float or ShaderPropertyType.Range)) continue;
+                // Legacy integer snapshots were read through GetInt (a float API),
+                // which returned bogus zeroes. Keep the real template's integer values.
+                if (actualType == ShaderPropertyType.Int && appearance.Version < 2) continue;
+                float[] v = property.Values;
+                int required = actualType == ShaderPropertyType.Int ? 0
+                    : actualType is ShaderPropertyType.Color or ShaderPropertyType.Vector or ShaderPropertyType.Texture ? 4 : 1;
+                if (v.Length < required) continue;
+                switch (actualType)
                 {
-                    if (prop?.Values == null) continue;
-                    int index = mat.shader.FindPropertyIndex(prop.Name);
-                    if (index < 0) continue;
-                    ShaderPropertyType have = mat.shader.GetPropertyType(index), saved = (ShaderPropertyType)prop.Type;
-                    bool haveFloat = have == ShaderPropertyType.Float || have == ShaderPropertyType.Range;
-                    bool savedFloat = saved == ShaderPropertyType.Float || saved == ShaderPropertyType.Range;
-                    if (have != saved && !(haveFloat && savedFloat)) continue;
-                    if (have == ShaderPropertyType.Int && a.Version < 2) continue;
-                    float[] v = prop.Values;
-                    int need = have == ShaderPropertyType.Int ? 0
-                        : have == ShaderPropertyType.Color || have == ShaderPropertyType.Vector || have == ShaderPropertyType.Texture ? 4 : 1;
-                    if (v.Length < need) continue;
-                    switch (have)
-                    {
-                        case ShaderPropertyType.Color: mat.SetColor(prop.Name, new Color(v[0], v[1], v[2], v[3])); break;
-                        case ShaderPropertyType.Vector: mat.SetVector(prop.Name, new Vector4(v[0], v[1], v[2], v[3])); break;
-                        case ShaderPropertyType.Float:
-                        case ShaderPropertyType.Range: mat.SetFloat(prop.Name, v[0]); break;
-                        case ShaderPropertyType.Int: mat.SetInteger(prop.Name, prop.Integer); break;
-                        case ShaderPropertyType.Texture: ApplyTexture(mat, index, prop, allTex); break;
-                    }
+                    case ShaderPropertyType.Color: material.SetColor(property.Name, new Color(v[0], v[1], v[2], v[3])); break;
+                    case ShaderPropertyType.Vector: material.SetVector(property.Name, new Vector4(v[0], v[1], v[2], v[3])); break;
+                    case ShaderPropertyType.Float:
+                    case ShaderPropertyType.Range: material.SetFloat(property.Name, v[0]); break;
+                    case ShaderPropertyType.Int: material.SetInteger(property.Name, property.Integer); break;
+                    case ShaderPropertyType.Texture:
+                        ApplyTexture(material, propertyIndex, property, textures);
+                        break;
                 }
-                result[i] = mat;
             }
-            RestoreSkeleton(a, skin, puppet);
-            skin.sharedMaterials = result;
-            skin.SetPropertyBlock(null);
+            materials[i] = material;
         }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[MonkeFrames::Replay] Fur couldn't be restored for {track?.Name}: {ex.Message}");
-        }
+        RestoreSkeleton(appearance, renderer, puppet);
+        renderer.sharedMaterials = materials;
+        renderer.SetPropertyBlock(null);
     }
 
-    private static void ApplyTexture(Material mat, int index, Property prop, Texture[] textures)
+    private static void ApplyTexture(Material material, int index, Property property, Texture[] textures)
     {
-        TextureDimension expected = mat.shader.GetPropertyTextureDimension(index);
-        if ((prop.Dimension != 0 && prop.Dimension != (int)expected) || string.IsNullOrEmpty(prop.Texture)) return;
-        bool Matches(Texture t) => t != null && t.name == prop.Texture && t.dimension == expected
-            && (prop.Width == 0 || t.width == prop.Width) && (prop.Height == 0 || t.height == prop.Height);
-        Texture tex = mat.GetTexture(prop.Name);
-        if (!Matches(tex)) tex = Array.Find(textures, Matches);
-        if (tex == null) return;
-        mat.SetTexture(prop.Name, tex);
+        TextureDimension expected = material.shader.GetPropertyTextureDimension(index);
+        if (property.Dimension != 0 && (TextureDimension)property.Dimension != expected) return;
+        // Atlas/lightmap arrays are supplied by the active scene. An empty or
+        // unresolved snapshot must not replace them with a default 2D texture.
+        if (string.IsNullOrEmpty(property.Texture)) return;
+        bool Matches(Texture texture) => texture != null && texture.name == property.Texture
+            && texture.dimension == expected
+            && (property.Width == 0 || texture.width == property.Width)
+            && (property.Height == 0 || texture.height == property.Height);
+        Texture texture = material.GetTexture(property.Name);
+        if (!Matches(texture)) texture = Array.Find(textures, Matches);
+        if (texture == null) return;
+        material.SetTexture(property.Name, texture);
         if (expected == TextureDimension.Tex2D)
         {
-            mat.SetTextureScale(prop.Name, new Vector2(prop.Values[0], prop.Values[1]));
-            mat.SetTextureOffset(prop.Name, new Vector2(prop.Values[2], prop.Values[3]));
+            float[] v = property.Values;
+            material.SetTextureScale(property.Name, new Vector2(v[0], v[1]));
+            material.SetTextureOffset(property.Name, new Vector2(v[2], v[3]));
         }
     }
 
-    private static void CaptureSkeleton(Appearance a, SkinnedMeshRenderer skin, Transform root)
+    private static void CaptureSkeleton(Appearance appearance, SkinnedMeshRenderer renderer, Transform root)
     {
-        Mesh mesh = skin.sharedMesh;
+        Mesh mesh = renderer.sharedMesh;
         if (mesh == null || !mesh.isReadable) return;
-        a.VertexCount = mesh.vertexCount;
-        a.SubMeshCount = mesh.subMeshCount;
-        Matrix4x4[] bind = mesh.bindposes;
-        a.BindPoses = new float[bind.Length][];
-        for (int i = 0; i < bind.Length; i++)
+        appearance.VertexCount = mesh.vertexCount;
+        appearance.SubMeshCount = mesh.subMeshCount;
+        Matrix4x4[] poses = mesh.bindposes;
+        appearance.BindPoses = new float[poses.Length][];
+        for (int i = 0; i < poses.Length; i++)
         {
-            a.BindPoses[i] = new float[16];
-            for (int j = 0; j < 16; j++) a.BindPoses[i][j] = bind[i][j];
+            appearance.BindPoses[i] = new float[16];
+            for (int j = 0; j < 16; j++) appearance.BindPoses[i][j] = poses[i][j];
         }
-        Transform[] bones = skin.bones;
-        a.Bones = new string[bones.Length];
-        a.BoneScales = new Dictionary<string, float[]>();
+        Transform[] bones = renderer.bones;
+        appearance.Bones = new string[bones.Length];
+        appearance.BoneScales = new Dictionary<string, float[]>();
         for (int i = 0; i < bones.Length; i++)
         {
-            a.Bones[i] = bones[i] != null ? PuppetBuilder.PathOf(bones[i], root) : null;
-            for (Transform t = bones[i]; t != null && t != root; t = t.parent)
+            appearance.Bones[i] = bones[i] != null ? PuppetBuilder.PathOf(bones[i], root) : null;
+            for (Transform bone = bones[i]; bone != null && bone != root; bone = bone.parent)
             {
-                string path = PuppetBuilder.PathOf(t, root);
+                string path = PuppetBuilder.PathOf(bone, root);
                 if (path == null) break;
-                Vector3 s = t.localScale;
-                a.BoneScales[path] = new[] { s.x, s.y, s.z };
+                Vector3 scale = bone.localScale;
+                appearance.BoneScales[path] = new[] { scale.x, scale.y, scale.z };
             }
         }
-        a.RootBone = skin.rootBone != null ? PuppetBuilder.PathOf(skin.rootBone, root) : null;
+        appearance.RootBone = renderer.rootBone != null ? PuppetBuilder.PathOf(renderer.rootBone, root) : null;
     }
 
-    private static void RestoreSkeleton(Appearance a, SkinnedMeshRenderer skin, ReplayPuppet puppet)
+    private static void RestoreSkeleton(Appearance appearance, SkinnedMeshRenderer renderer, ReplayPuppet puppet)
     {
-        if (a.Bones == null || a.BindPoses == null || a.Bones.Length != a.BindPoses.Length) return;
-        var bones = new Transform[a.Bones.Length];
+        // A name alone cannot identify a skinned mesh. Older files have no binding
+        // metadata: keep the mesh and bones copied together from the rig template.
+        if (appearance.Bones == null || appearance.BindPoses == null
+            || appearance.Bones.Length != appearance.BindPoses.Length) return;
+        var bones = new Transform[appearance.Bones.Length];
         for (int i = 0; i < bones.Length; i++)
-            if (a.Bones[i] == null || !puppet.BuildCtx.Nodes.TryGetValue(a.Bones[i], out bones[i]) || bones[i] == null)
-                return;
-
-        bool Compatible(Mesh m)
         {
-            if (m == null || !m.isReadable || m.name != a.Mesh || m.vertexCount != a.VertexCount || m.subMeshCount != a.SubMeshCount) return false;
-            Matrix4x4[] bp = m.bindposes;
-            if (bp.Length != a.BindPoses.Length) return false;
-            for (int i = 0; i < bp.Length; i++)
+            string path = appearance.Bones[i];
+            if (path == null || !puppet.BuildCtx.Nodes.TryGetValue(path, out bones[i]) || bones[i] == null) return;
+        }
+        bool Compatible(Mesh mesh)
+        {
+            if (mesh == null || !mesh.isReadable || mesh.name != appearance.Mesh || mesh.vertexCount != appearance.VertexCount
+                || mesh.subMeshCount != appearance.SubMeshCount) return false;
+            Matrix4x4[] poses = mesh.bindposes;
+            if (poses.Length != appearance.BindPoses.Length) return false;
+            for (int i = 0; i < poses.Length; i++)
             {
-                float[] saved = a.BindPoses[i];
+                float[] saved = appearance.BindPoses[i];
                 if (saved == null || saved.Length != 16) return false;
-                for (int k = 0; k < 16; k++) if (Mathf.Abs(bp[i][k] - saved[k]) > 1e-5f) return false;
+                for (int j = 0; j < 16; j++)
+                    if (Mathf.Abs(poses[i][j] - saved[j]) > 0.00001f) return false;
             }
             return true;
         }
-
-        Mesh mesh = skin.sharedMesh;
+        Mesh mesh = renderer.sharedMesh;
         if (!Compatible(mesh)) mesh = Array.Find(Resources.FindObjectsOfTypeAll<Mesh>(), Compatible);
         if (mesh == null) return;
-        skin.sharedMesh = mesh;
-        skin.bones = bones;
-        if (a.RootBone != null && puppet.BuildCtx.Nodes.TryGetValue(a.RootBone, out Transform rootBone)) skin.rootBone = rootBone;
-        if (a.BoneScales == null) return;
-        foreach (var kv in a.BoneScales)
-            if (kv.Value != null && kv.Value.Length == 3 && puppet.BuildCtx.Nodes.TryGetValue(kv.Key, out Transform t))
-                t.localScale = new Vector3(kv.Value[0], kv.Value[1], kv.Value[2]);
+        renderer.sharedMesh = mesh;
+        renderer.bones = bones;
+        if (appearance.RootBone != null && puppet.BuildCtx.Nodes.TryGetValue(appearance.RootBone, out var root))
+            renderer.rootBone = root;
+        if (appearance.BoneScales != null)
+            foreach (var entry in appearance.BoneScales)
+                if (entry.Value?.Length == 3 && puppet.BuildCtx.Nodes.TryGetValue(entry.Key, out var bone))
+                    bone.localScale = new Vector3(entry.Value[0], entry.Value[1], entry.Value[2]);
     }
 
     private static string Clean(string name) => (name ?? "").Replace(" (Instance)", "").Replace(" (Clone)", "");

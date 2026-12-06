@@ -59,18 +59,8 @@ public static class ExtensionManager
             return;
         }
 
-        List<(FramesExtension.Info, FramesExtension)> plugins;
-        try
-        {
-            plugins = FramesReflection.GetInstancesOfTypeWithAttribute<FramesExtension.Info, FramesExtension>(assembly);
-        }
-        catch (Exception ex)
-        {
-            // A broken extension (missing dependency, throwing constructor, bad version string...) must not stop
-            // the other extensions, or MonkeFrames itself, from loading.
-            Console.WriteLine($"Couldn't load extension \"{Path.GetFileName(filePath)}\": {ex}");
-            return;
-        }
+        List<(FramesExtension.Info, FramesExtension)> plugins =
+            FramesReflection.GetInstancesOfTypeWithAttribute<FramesExtension.Info, FramesExtension>(assembly);
 
         foreach ((FramesExtension.Info, FramesExtension) pluginData in plugins)
         {
@@ -145,16 +135,13 @@ public static class ExtensionManager
     {
         foreach (var pluginPair in Plugins.ToArray())
         {
-            try { pluginPair.Value.OnUnload(); }
-            catch (Exception ex) { Console.WriteLine($"Extension [{pluginPair.Key.Name}] failed during OnUnload: {ex}"); }
+            try {
+                pluginPair.Value.OnUnload();
 
-            // Always remove its patches, even if OnUnload threw; extensions that never patched have no instance.
-            try
-            {
-                if (HarmonyInstances.TryGetValue(pluginPair.Key.GUID, out Harmony harmony))
+                if (HarmonyInstances[pluginPair.Key.GUID] is Harmony harmony)
                     harmony.UnpatchSelf();
             }
-            catch (Exception ex) { Console.WriteLine($"Couldn't remove patches of extension [{pluginPair.Key.Name}]: {ex}"); }
+            catch (Exception ex) { Console.WriteLine($"Extension failed during OnUnload: {ex}"); }
         }
 
         HarmonyInstances.Clear();

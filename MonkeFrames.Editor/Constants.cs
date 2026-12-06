@@ -12,11 +12,10 @@ public static class Constants
 {
     public const string Name = "MonkeFrames";
     public const string Guid = "com.monkeframes.MonkeFrames";
-    public const string Version = "2.2";
+    public const string Version = "2.1";
     public static readonly string VersionID = $"{Version}";
 
     private static string _buildDate;
-
     public static string BuildDate
     {
         get
@@ -35,9 +34,7 @@ public static class Constants
 
     public static void Init()
     {
-        // On Linux (Wine / Proton) this is the real Documents folder, not the prefix's C:\users\steamuser one.
-        DataFolder = Path.Combine(SystemUtilities.GetFolder(Environment.SpecialFolder.MyDocuments), "MonkeFrames");
-        Console.WriteLine($"[MonkeFrames::Initialize] Data folder: {DataFolder}");
+        DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "MonkeFrames");
 
         string[] folders = ["projects", "exports", "replays", "mocap", "objects", "extensions"];
         foreach (string folder in folders)

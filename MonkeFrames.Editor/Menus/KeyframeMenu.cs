@@ -7,17 +7,11 @@ namespace MonkeFrames.Editor.Menus;
 public class KeyframeMenu : IEditorMenu
 {
     public string Name => "Keyframe";
-    public int Index => 6;
+    public int Index => 4;
 
     [EditorMenuItem("New", Shortcut = "V")]
     public void NewKeyframe()
     {
-        var studio = Replays.ReplayStudio.Instance;
-        if (studio != null && studio.Active)
-        {
-            studio.AddKeyframeAtPlayhead();
-            return;
-        }
         KeyframeManager.Instance.CreateKeyframe();
     }
 
@@ -35,14 +29,7 @@ public class KeyframeMenu : IEditorMenu
             UIManager.Instance.Status = "Please select a keyframe in the keyframe editor before performing this action.";
             return;
         }
-
-        var studio = Replays.ReplayStudio.Instance;
-        if (studio != null && studio.Active)
-        {
-            studio.UpdateSelected();
-            return;
-        }
-
+        
         KeyframeManager.Instance.CreateKeyframe(replaceKeyframeIdx: UIManager.Instance.Selection);
     }
 
@@ -55,6 +42,6 @@ public class KeyframeMenu : IEditorMenu
             return;
         }
 
-        KeyframeManager.Instance.DeleteSelection();
+        KeyframeManager.Instance.DeleteKeyframe(UIManager.Instance.Selection);
     }
 }

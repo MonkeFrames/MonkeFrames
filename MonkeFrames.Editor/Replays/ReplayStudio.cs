@@ -5,7 +5,6 @@ using MonkeFrames.Editor.UI;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.Rendering.Universal;
 using Keyframe = MonkeFrames.Compiler.Models.Keyframe;
 
 namespace MonkeFrames.Editor.Replays;
@@ -55,7 +54,6 @@ public class ReplayStudio : MonoBehaviour
     private bool _previewFailed;
 
     private LineRenderer _path;
-    private Material _pathMat;
     private float _fovMin = 60, _fovMax = 90;
 
     // timeline interaction
@@ -88,7 +86,7 @@ public class ReplayStudio : MonoBehaviour
         CameraManager cm = CameraManager.Instance;
 
         bool want = Enabled && rm != null && rm.Viewing && rm.Clip != null && !rm.Recording
-            && ui != null && ui.Drawing && cm != null && !cm.InPlayback && !cm.CinemachineState && KM != null;
+            && ui != null && ui.Visible && cm != null && !cm.InPlayback && !cm.CinemachineState && KM != null;
 
         if (want != Active)
         {
@@ -115,31 +113,23 @@ public class ReplayStudio : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (!Active)
-        {
-            DisablePreviewCamera();
-            return;
-        }
-
         CameraManager cm = CameraManager.Instance;
-        if (cm == null || cm.Camera == null || Screen.width <= 0 || Screen.height <= 0)
-        {
-            DisablePreviewCamera();
+        if (cm == null || cm.Camera == null)
             return;
+
+        if (Active)
+        {
+            // Game view only fills the viewport. Camera.rect uses a bottom-left origin.
+            cm.Camera.rect = new Rect(
+                Viewport.x / Screen.width,
+                1f - Viewport.yMax / Screen.height,
+                Viewport.width / Screen.width,
+                Viewport.height / Screen.height);
+
+            UpdatePath();
+            RenderPreview(cm);
         }
-
-        // Game view only fills the viewport. Camera.rect uses a bottom-left origin.
-        float vx = Mathf.Clamp01(Viewport.x / Screen.width);
-        float vy = Mathf.Clamp01(1f - Viewport.yMax / Screen.height);
-        float vw = Mathf.Clamp(Viewport.width / Screen.width, 0.01f, 1f - vx);
-        float vh = Mathf.Clamp(Viewport.height / Screen.height, 0.01f, 1f - vy);
-        cm.Camera.rect = new Rect(vx, vy, vw, vh);
-
-        UpdatePath();
-        UpdatePreviewCamera(cm);
     }
-
-    private void OnDisable() => DisablePreviewCamera();
 
     private void Enter()
     {
@@ -147,8 +137,8 @@ public class ReplayStudio : MonoBehaviour
         UIManager ui = UIManager.Instance;
         foreach (var w in ui.Windows)
         {
-            if (w.Name == "Player") { _hadPlayer = w.Visible; w.Visible = false; }
-            if (w.Name == "Replays") { _hadReplays = w.Visible; w.Visible = false; }
+            if (w.Window.Name == "Player") { _hadPlayer = w.Visible; w.Visible = false; }
+            if (w.Window.Name == "Replays") { _hadReplays = w.Visible; w.Visible = false; }
         }
         _hash = int.MinValue;
         UIManager.Instance.Status = "Replay Studio: V adds a keyframe at the playhead, Space plays / pauses.";
@@ -157,7 +147,6 @@ public class ReplayStudio : MonoBehaviour
     private void Exit()
     {
         Active = false;
-        DisablePreviewCamera();
 
         CameraManager cm = CameraManager.Instance;
         if (cm != null && cm.Camera != null)
@@ -171,8 +160,8 @@ public class ReplayStudio : MonoBehaviour
         if (ui != null)
             foreach (var w in ui.Windows)
             {
-                if (w.Name == "Player" && _hadPlayer) w.Visible = true;
-                if (w.Name == "Replays" && _hadReplays) w.Visible = true;
+                if (w.Window.Name == "Player" && _hadPlayer) w.Visible = true;
+                if (w.Window.Name == "Replays" && _hadReplays) w.Visible = true;
             }
         _hadPlayer = _hadReplays = false;
     }
@@ -201,9 +190,6 @@ public class ReplayStudio : MonoBehaviour
     private void HandleShortcuts(ReplayManager rm)
     {
         if (GUIUtility.keyboardControl != 0 || Keyboard.current == null)
-            return;
-        // the Advanced Keyframe Editor has the keyboard while the mouse is over it
-        if (Windows.AdvancedKeyframeEditor.CapturingKeys)
             return;
         var kb = Keyboard.current;
 
@@ -246,23 +232,14 @@ public class ReplayStudio : MonoBehaviour
         Keys[i] = k;
     }
 
-    private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
-    private static bool IsFinite(Vector3 v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
-    private static bool IsFinite(Quaternion q) =>
-        IsFinite(q.x) && IsFinite(q.y) && IsFinite(q.z) && IsFinite(q.w)
-        && (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w) > 1e-6f;
-
     private static Keyframe KeyFromCamera()
     {
         CameraManager cm = CameraManager.Instance;
-        Vector3 pos = cm != null && IsFinite(cm.Position) ? cm.Position : Vector3.zero;
-        Quaternion rot = cm != null && IsFinite(cm.Rotation) ? cm.Rotation : Quaternion.identity;
-        float fov = cm != null && IsFinite(cm.FieldOfView) ? Mathf.Clamp(cm.FieldOfView, 1f, 179f) : 70f;
         Keyframe k = new Keyframe
         {
-            Position = pos,
-            Rotation = rot.eulerAngles,
-            FieldOfView = fov,
+            Position = cm.Position,
+            Rotation = cm.Rotation.eulerAngles,
+            FieldOfView = cm.FieldOfView,
         };
         k.Transition.Duration = 2f;
         if (Settings.current?.SmoothByDefault == true)
@@ -273,7 +250,8 @@ public class ReplayStudio : MonoBehaviour
     /// <summary>Add a keyframe from the current camera exactly at the replay playhead.</summary>
     public void AddKeyframeAtPlayhead()
     {
-        if (RM?.Clip == null || KM?.Project?.Keyframes == null || CameraManager.Instance == null || !KM.CanEdit) return;
+        if (RM?.Clip == null) return;
+        if (!KM.CanEdit) return;
         KM.RecordUndo();
         AddKeyframeAtPlayheadCore();
     }
@@ -281,7 +259,7 @@ public class ReplayStudio : MonoBehaviour
     private void AddKeyframeAtPlayheadCore()
     {
         ReplayManager rm = RM;
-        if (rm?.Clip == null || KM?.Project?.Keyframes == null || CameraManager.Instance == null) return;
+        if (rm?.Clip == null) return;
 
         List<Keyframe> keys = Keys;
         float t = (float)rm.Time;
@@ -316,7 +294,7 @@ public class ReplayStudio : MonoBehaviour
             {
                 // Before the first keyframe: the animation now starts here.
                 k.Transition = keys[0].Transition;
-                k.Transition.Duration = Mathf.Max(0.02f, times[0] - t);
+                k.Transition.Duration = times[0] - t;
                 rm.Clip.InPoint = t;
                 keys.Insert(0, k);
                 index = 0;
@@ -357,7 +335,8 @@ public class ReplayStudio : MonoBehaviour
     /// <summary>Delete a keyframe without moving the others in time.</summary>
     public void DeleteKeyframe(int i)
     {
-        if (i < 0 || i >= Keys.Count || RM?.Clip == null || !KM.CanEdit) return;
+        if (i < 0 || i >= Keys.Count || RM?.Clip == null) return;
+        if (!KM.CanEdit) return;
         KM.RecordUndo();
         DeleteKeyframeCore(i);
     }
@@ -384,9 +363,10 @@ public class ReplayStudio : MonoBehaviour
     public void InsertPastedKeyframe(Keyframe keyframe)
     {
         ReplayManager rm = RM;
-        if (rm?.Clip == null || !KM.CanEdit) return;
-
+        if (rm?.Clip == null) return;
+        if (!KM.CanEdit) return;
         KM.RecordUndo();
+
         List<Keyframe> keys = Keys;
         int selection = UIManager.Instance.Selection;
         int insertAt = selection >= 0 && selection < keys.Count ? selection + 1 : keys.Count;
@@ -433,18 +413,24 @@ public class ReplayStudio : MonoBehaviour
 
     private void RebuildIfChanged()
     {
-        if (KM == null || KM.Project == null || KM.Project.Keyframes == null || KM.IsCompiling)
-            return;
-
         Project p = KM.Project;
         int h;
         unchecked
         {
             h = 17 * 31 + p.FPS;
             h = h * 31 + p.Smoothness.GetHashCode();
-            h = h * 31 + (p.AutoSmooth ? 1 : 0);
-            h = h * 31 + p.AutoSmoothStrength.GetHashCode();
-            h = h * 31 + p.AnimationHash();
+            foreach (Keyframe k in p.Keyframes)
+            {
+                h = h * 31 + k.Position.GetHashCode();
+                h = h * 31 + k.Rotation.GetHashCode();
+                h = h * 31 + k.FieldOfView.GetHashCode();
+                h = h * 31 + (int)k.Transition.Effect;
+                h = h * 31 + k.Transition.Duration.GetHashCode();
+                h = h * 31 + (k.MotionBlur ? 1 : 0);
+                h = h * 31 + k.Transition.CurveX1.GetHashCode() ^ k.Transition.CurveY1.GetHashCode();
+                h = h * 31 + k.Transition.CurveX2.GetHashCode() ^ k.Transition.CurveY2.GetHashCode();
+                h = h * 31 + (k.Transition.CustomSpeed ? 1 : 0);
+            }
         }
         if (h == _hash) return;
         _hash = h;
@@ -455,7 +441,7 @@ public class ReplayStudio : MonoBehaviour
         }
         else
         {
-            try { MonkeFrames.Compiler.Compiler.BuildSync(p); }
+            try { p.Build().Wait(); }
             catch (System.Exception ex) { System.Console.WriteLine($"[MonkeFrames::Studio] Build failed: {ex.Message}"); }
         }
 
@@ -506,7 +492,6 @@ public class ReplayStudio : MonoBehaviour
         cm.Position = k.Position;
         cm.Rotation = k.QuatRotation;
         cm.FieldOfView = k.FieldOfView;
-        PhotorealLink.KeyframeHour = k.TimeOfDay;
         cm.ExternalControl = true;
         _weSetExternal = true;
 
@@ -524,7 +509,6 @@ public class ReplayStudio : MonoBehaviour
             cm.ExternalControl = CameraModes.Instance != null && CameraModes.Instance.Mode != CameraMode.Free;
             cm.CancelLookSmoothing();
             _weSetExternal = false;
-            PhotorealLink.KeyframeHour = -1f;
         }
         if (_weSetBlur)
         {
@@ -541,8 +525,8 @@ public class ReplayStudio : MonoBehaviour
 
     private void UpdatePath()
     {
-        var frames = KM?.Project?.CompiledKeyframes;
-        bool show = ShowPath && KM?.Project?.Keyframes?.Count > 1 && frames != null && frames.Count > 1;
+        var frames = KM.Project.CompiledKeyframes;
+        bool show = ShowPath && frames != null && frames.Count > 1;
 
         if (!show)
         {
@@ -558,11 +542,7 @@ public class ReplayStudio : MonoBehaviour
             _path.useWorldSpace = true;
             _path.startWidth = _path.endWidth = 0.035f;
             Shader sh = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Sprites/Default");
-            if (sh != null)
-            {
-                _pathMat = new Material(sh) { hideFlags = HideFlags.HideAndDontSave };
-                _path.material = _pathMat;
-            }
+            if (sh != null) _path.material = new Material(sh);
             _pathDirty = true;
         }
 
@@ -574,89 +554,39 @@ public class ReplayStudio : MonoBehaviour
             for (int i = 0; i < n; i++)
             {
                 int fi = n == 1 ? 0 : Mathf.RoundToInt(i / (float)(n - 1) * (frames.Count - 1));
-                Vector3 pos = frames[fi].Position;
-                if (!IsFinite(pos))
-                    pos = i > 0 ? _path.GetPosition(i - 1) : Vector3.zero;
-                _path.SetPosition(i, pos);
+                _path.SetPosition(i, frames[fi].Position);
             }
             Color c = Theme.Accent;
             _path.startColor = c.WithAlpha(0.9f);
             _path.endColor = c.WithAlpha(0.9f);
-            if (_pathMat != null) _pathMat.color = c;
+            if (_path.material != null) _path.material.color = c;
         }
 
         _path.enabled = true;
     }
 
-    private void DisablePreviewCamera()
+    private void RenderPreview(CameraManager cm)
     {
-        if (_previewCam != null)
-            _previewCam.enabled = false;
-    }
-
-    private void ReleasePreviewRT()
-    {
-        DisablePreviewCamera();
-        if (_previewCam != null && _previewCam.targetTexture == _previewRT)
-            _previewCam.targetTexture = null;
-        if (_previewRT != null)
-        {
-            _previewRT.Release();
-            Destroy(_previewRT);
-            _previewRT = null;
-        }
-    }
-
-    private void UpdatePreviewCamera(CameraManager cm)
-    {
-        if (!LivePreview || _previewFailed || RM?.Clip == null || cm?.Camera == null
-            || Screen.width <= 0 || Screen.height <= 0 || PreviewPanel.width <= 32f)
-        {
-            DisablePreviewCamera();
+        if (!LivePreview || _previewFailed)
             return;
-        }
 
         Keyframe? f = FrameAt(RM.Time);
         if (f is null)
-        {
-            DisablePreviewCamera();
             return;
-        }
 
-        Keyframe k = f.Value;
-        if (!IsFinite(k.Position) || !IsFinite(k.QuatRotation) || !IsFinite(k.FieldOfView))
-        {
-            DisablePreviewCamera();
+        if (Time.unscaledTime < _nextPreview)
             return;
-        }
-
-        bool shouldRender = Time.unscaledTime >= _nextPreview || _previewRT == null || !_previewRT.IsCreated();
-        if (!shouldRender)
-        {
-            DisablePreviewCamera();
-            return;
-        }
         _nextPreview = Time.unscaledTime + 1f / 30f;
+
+        int w = Mathf.Clamp(Mathf.RoundToInt(PreviewPanel.width - 16), 64, 720);
+        int h = Mathf.RoundToInt(w * 9f / 16f);
 
         try
         {
-            int w = Mathf.Clamp(Mathf.RoundToInt(PreviewPanel.width - 16), 64, 720);
-            int h = Mathf.Max(36, Mathf.RoundToInt(w * 9f / 16f));
-
-            if (_previewRT == null || !_previewRT.IsCreated() || _previewRT.width != w || _previewRT.height != h)
+            if (_previewRT == null || _previewRT.width != w || _previewRT.height != h)
             {
-                ReleasePreviewRT();
-                RenderTextureFormat fmt = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGB32)
-                    ? RenderTextureFormat.ARGB32
-                    : RenderTextureFormat.Default;
-                _previewRT = new RenderTexture(w, h, 24, fmt, RenderTextureReadWrite.Default)
-                {
-                    name = "MonkeFrames Studio Preview",
-                    hideFlags = HideFlags.HideAndDontSave,
-                    antiAliasing = 1,
-                    useMipMap = false,
-                    autoGenerateMips = false,
-                };
+                if (_previewRT != null) { _previewRT.Release(); Destroy(_previewRT); }
+                _previewRT = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { name = "MonkeFrames Studio Preview", hideFlags = HideFlags.HideAndDontSave };
                 _previewRT.Create();
             }
 
@@ -666,61 +596,32 @@ public class ReplayStudio : MonoBehaviour
                 DontDestroyOnLoad(go);
                 _previewCam = go.AddComponent<Camera>();
                 _previewCam.enabled = false;
-                _previewCam.ResetProjectionMatrix();
-                _previewCam.ResetAspect();
-
-                var uacd = _previewCam.GetUniversalAdditionalCameraData();
-                if (uacd != null)
-                {
-                    uacd.renderType = CameraRenderType.Base;
-                    uacd.allowXRRendering = false;
-                    uacd.renderPostProcessing = false;
-                    uacd.antialiasing = AntialiasingMode.None;
-                    uacd.requiresColorOption = CameraOverrideOption.Off;
-                    uacd.requiresDepthOption = CameraOverrideOption.Off;
-                    uacd.renderShadows = false;
-                    uacd.stopNaN = false;
-                    uacd.dithering = false;
-                    uacd.volumeLayerMask = 0;
-                }
             }
 
-            _previewCam.cullingMask = cm.Camera.cullingMask;
-            _previewCam.clearFlags = cm.Camera.clearFlags;
-            _previewCam.backgroundColor = cm.Camera.backgroundColor;
-            _previewCam.nearClipPlane = Mathf.Max(0.01f, cm.Camera.nearClipPlane);
-            _previewCam.farClipPlane = Mathf.Max(_previewCam.nearClipPlane + 1f, cm.Camera.farClipPlane);
-            _previewCam.useOcclusionCulling = cm.Camera.useOcclusionCulling;
-            _previewCam.stereoTargetEye = StereoTargetEyeMask.None;
-            _previewCam.allowHDR = false;
-            _previewCam.allowMSAA = false;
-            _previewCam.allowDynamicResolution = false;
-            _previewCam.depth = cm.Camera.depth - 10f;
+            RM.ApplyPose();
+
+            _previewCam.CopyFrom(cm.Camera);
+            _previewCam.enabled = false;
             _previewCam.rect = new Rect(0, 0, 1, 1);
             _previewCam.targetTexture = _previewRT;
-
+            Keyframe k = f.Value;
             _previewCam.transform.SetPositionAndRotation(k.Position, k.QuatRotation);
-            _previewCam.fieldOfView = Mathf.Clamp(k.FieldOfView, 1f, 179f);
-
-            RM.ApplyPose();
-            _previewCam.enabled = true;
+            _previewCam.fieldOfView = k.FieldOfView;
+            _previewCam.Render();
         }
         catch (System.Exception ex)
         {
-            DisablePreviewCamera();
             _previewFailed = true;
             System.Console.WriteLine($"[MonkeFrames::Studio] Preview disabled: {ex}");
-            if (UIManager.Instance != null)
-                UIManager.Instance.Status = "Camera preview couldn't start on this setup.";
+            UIManager.Instance.Status = "Camera preview couldn't start on this setup.";
         }
     }
 
     private void OnDestroy()
     {
-        ReleasePreviewRT();
+        if (_previewRT != null) { _previewRT.Release(); Destroy(_previewRT); }
         if (_previewCam != null) Destroy(_previewCam.gameObject);
         if (_path != null) Destroy(_path.gameObject);
-        if (_pathMat != null) Destroy(_pathMat);
     }
 
     // =====================================================================
@@ -822,7 +723,7 @@ public class ReplayStudio : MonoBehaviour
             GUI.Label(new Rect(img.x + 12, img.center.y - 20, img.width - 24, 40),
                 "Add keyframes (V) to see your camera path here.", Theme.MutedWrap);
         }
-        else if (!LivePreview || _previewRT == null || !_previewRT.IsCreated() || _previewFailed)
+        else if (!LivePreview || _previewRT == null || _previewFailed)
         {
             GUI.Label(new Rect(img.x, img.center.y - 12, img.width, 24), _previewFailed ? "Preview unavailable" : "Preview off", Theme.MutedCenter);
         }
@@ -862,13 +763,8 @@ public class ReplayStudio : MonoBehaviour
 
         float[] times = KeyTimes();
         Keyframe k = keys[sel];
+        var before = KM.BeginPropertyEdit();
         float x = b.x, w = b.width, y = b.y;
-
-        if (b.width <= 20f || b.height <= 4f)
-            return;
-
-        // A drag or typing in one field is one undo step.
-        Classes.KeyframeHistory.State before = KM.BeginPropertyEdit();
 
         Rect content = new Rect(0, 0, w - 14, 330);
         _inspectorScroll = GUI.BeginScrollView(new Rect(b.x, b.y, b.width, b.height), _inspectorScroll, content);
@@ -943,7 +839,7 @@ public class ReplayStudio : MonoBehaviour
         finally
         {
             GUI.EndScrollView();
-            KM.EndPropertyEdit(before, "studio:" + k.GUID);
+            KM.EndPropertyEdit(before, $"studio:{k.GUID}");
         }
     }
 
@@ -957,21 +853,20 @@ public class ReplayStudio : MonoBehaviour
         FollowTimeline = false;
     }
 
-    public void UpdateSelected()
+    private void UpdateSelected()
     {
-        if (RM?.Clip == null || KM?.Project?.Keyframes == null || CameraManager.Instance == null || !KM.CanEdit) return;
         int sel = UIManager.Instance.Selection;
         List<Keyframe> keys = Keys;
         if (sel < 0 || sel >= keys.Count) return;
 
-        KM.RecordUndo();
         Keyframe old = keys[sel];
+        if (!KM.CanEdit) return;
+        KM.RecordUndo();
         Keyframe k = KeyFromCamera();
         k.Transition = old.Transition;
         k.MotionBlur = old.MotionBlur;
         k.MotionBlurStrength = old.MotionBlurStrength;
         keys[sel] = k;
-        RM.Clip.Dirty = true;
         KM.RefreshOrbs();
         UIManager.Instance.Status = $"Keyframe {sel} moved to the current camera.";
     }
@@ -1076,7 +971,6 @@ public class ReplayStudio : MonoBehaviour
             if (GUI.Button(new Rect(b.xMax - 164, ty, 76, 26), "Load")) new Menus.FileMenu().OpenProject();
             if (GUI.Button(new Rect(b.xMax - 84, ty, 84, 26), "Export", Theme.AccentButton)) Export();
         }
-        sel = UIManager.Instance.Selection;
 
         // ---- Tracks area ----
         const float labelW = 74f, rulerH = 20f, rowH = 22f;
@@ -1144,7 +1038,7 @@ public class ReplayStudio : MonoBehaviour
             }
 
             // FOV row: line of the compiled field of view
-            if (track.width > 1f && frames != null && frames.Count > 1)
+            if (frames != null && frames.Count > 1)
             {
                 float fy0 = RowY(2) - oy + 3, fh = rowH - 6;
                 float prevY = -1;
@@ -1228,7 +1122,8 @@ public class ReplayStudio : MonoBehaviour
 
                 // Diamond hit?
                 float keysY = RowY(0) + rowH / 2f;
-                if (Mathf.Abs(e.mousePosition.y - keysY) < rowH)
+                bool onPlayhead = Mathf.Abs(e.mousePosition.x - ToX(rm.Time)) <= 6f;
+                if ((!onPlayhead || e.alt) && Mathf.Abs(e.mousePosition.y - keysY) <= 8f)
                 {
                     float best = 9f;
                     for (int i = 0; i < keys.Count; i++)
@@ -1273,14 +1168,14 @@ public class ReplayStudio : MonoBehaviour
                 break;
             }
             case EventType.MouseDrag when GUIUtility.hotControl == id:
-                if (_dragKey >= 0 && _dragKey < keys.Count)
+                if (_dragKey >= 0)
                 {
-                    if (!_dragMoved && Mathf.Abs(e.mousePosition.x - _dragStartX) > 3f)
+                    if (!_dragMoved && Mathf.Abs(e.mousePosition.x - _dragStartX) > 5f)
                     {
-                        KM.RecordUndo();   // the whole drag is one undo step
+                        KM.RecordUndo();
                         _dragMoved = true;
                     }
-                    if (_dragMoved && _dragTimes != null && _dragKey < _dragTimes.Length)
+                    if (_dragMoved)
                     {
                         float t = (float)ToT(e.mousePosition.x);
                         // Snap to whole replay frames.
@@ -1298,7 +1193,7 @@ public class ReplayStudio : MonoBehaviour
                 break;
             case EventType.MouseUp when GUIUtility.hotControl == id:
                 GUIUtility.hotControl = 0;
-                if (_dragKey >= 0 && _dragKey < keys.Count && _dragMoved)
+                if (_dragKey >= 0 && _dragMoved)
                 {
                     KM.RefreshOrbs();
                     UIManager.Instance.Status = $"Keyframe {_dragKey} moved to {ReplayManager.FormatTime(KeyTimes()[_dragKey])}.";
@@ -1343,7 +1238,7 @@ public class ReplayStudio : MonoBehaviour
         float fy = area.yMax + 6;
         string selText = sel >= 0 && sel < keys.Count ? $"[Keyframe {sel}]  {ReplayManager.FormatTime(times[sel])}" : $"{keys.Count} keyframes";
         GUI.Label(new Rect(b.x, fy, b.width, 20), selText + $"   ·   Frame {Mathf.RoundToInt((float)(rm.Time * clip.Rate))}", Theme.MutedSmall);
-        GUI.Label(new Rect(b.x, fy, b.width, 20), "drag keys to retime · double-click = go to · wheel = zoom · , . = step", Theme.MutedRight);
+        GUI.Label(new Rect(b.x, fy, b.width, 20), "Ctrl+Z undo · Alt-drag overlapping keys · wheel = zoom · , . = step", Theme.MutedRight);
     }
 
     private static void Export()

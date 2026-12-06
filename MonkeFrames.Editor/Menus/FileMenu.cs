@@ -1,4 +1,4 @@
-using MonkeFrames.Compiler.Models;
+﻿using MonkeFrames.Compiler.Models;
 using MonkeFrames.Editor.Attributes;
 using MonkeFrames.Editor.Components;
 using MonkeFrames.Editor.Interfaces;
@@ -16,11 +16,11 @@ public class FileMenu : IEditorMenu
     [EditorMenuItem("Open", Shortcut = "^O")]
     public void OpenProject()
     {
-        FileDialogs.OpenFile("Select your project", "MonkeFrames project\0*.frames", SaveUtilities.ProjectDirectory, LoadProject);
-    }
+        string path = Win32Utilities.OpenFile("Select your project", "MonkeFrames project\0*.frames", SaveUtilities.ProjectDirectory);
 
-    private static void LoadProject(string path)
-    {
+        if (string.IsNullOrEmpty(path))
+            return;
+
         string projectContent = File.ReadAllText(path);
 
         if (!SaveUtilities.IsValidJson(projectContent))
@@ -38,22 +38,9 @@ public class FileMenu : IEditorMenu
         KeyframeManager.Instance.LoadProject(project);
     }
 
-    // No Ctrl+S here: Ctrl (slow) + S (back) flies the free camera, and a save dialog would pop up mid-shot.
-    [EditorMenuItem("Save")]
+    [EditorMenuItem("Save", Shortcut = "^S")]
     public void SaveProject()
     {
         SaveUtilities.Save();
-    }
-
-    [EditorMenuItem("Close Project", Separator = true)]
-    public void CloseProject()
-    {
-        KeyframeManager.Instance.CloseProject();
-    }
-
-    [EditorMenuItem("Reopen Last Closed")]
-    public void ReopenProject()
-    {
-        KeyframeManager.Instance.ReopenLastClosed();
     }
 }

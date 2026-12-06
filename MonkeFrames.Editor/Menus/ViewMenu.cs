@@ -4,11 +4,10 @@ using MonkeFrames.Editor.Interfaces;
 
 namespace MonkeFrames.Editor.Menus;
 
-public class ViewMenu : IEditorMenu
+public sealed class ViewMenu : IEditorMenu
 {
     public string Name => "View";
-    public int Index => 3;
-
+    public int Index => 10;
     [EditorMenuItem("Hide UI", Shortcut = "^H")]
     public void ToggleUI() => UIManager.Instance.ToggleUI();
 }
